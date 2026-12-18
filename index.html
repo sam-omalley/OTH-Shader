@@ -92,12 +92,13 @@ button:focus-visible,input:focus-visible{outline:2px solid #ffc46b;outline-offse
     <button data-x="1" aria-pressed="false">Wildlife</button>
     <button data-x="2" aria-pressed="false">Dust devil</button>
     <button data-x="3" aria-pressed="false">Milky Way</button>
+    <button data-x="4" aria-pressed="false">Walker walks</button>
   </div>
-  <p class="note">The dust devil only shows in the outback. The Milky Way only shows at night.</p>
+  <p class="note">The dust devil only shows in the outback by day. The Milky Way only shows at night.</p>
 
   <h3>Light</h3>
   <div class="sl"><label for="sb">Sun and moon bearing</label><output id="sbO"></output><input id="sb" type="range" min="-120" max="120" step="0.5" value="0"></div>
-  <div class="sl"><label for="se">Sun and moon height</label><output id="seO"></output><input id="se" type="range" min="-3" max="45" step="0.25" value="0"></div>
+  <div class="sl"><label for="dn">Day / night</label><output id="dnO"></output><input id="dn" type="range" min="0" max="1" step="0.001" value="0.33"></div>
 
   <h3>Camera</h3>
   <div class="sl"><label for="co">Orbit</label><output id="coO"></output><input id="co" type="range" min="-180" max="180" step="0.5" value="0"></div>
@@ -133,24 +134,24 @@ uniform float Z;     // lens zoom
 uniform vec2 YP;     // camera yaw, pitch
 uniform vec3 CO;     // camera position
 uniform vec4 G;      // pole height, half row gap, spacing along a row, poles per row
-uniform vec2 LA;     // extra light bearing and height (radians)
+uniform float LB;    // extra sun and moon bearing (radians)
+uniform float DN;    // time of day: 0 midday, 0.33 sunset, 0.6 dusk, 1 midnight
 uniform float B;     // build stage 0..8 (8 = finished)
 uniform float V;     // view: 0 picture, 1 ray effort, 2 normals, 3 distance slice
 uniform float SH;    // slice height
 uniform vec4 WS;     // walker x, z, heading, stride phase
-uniform vec2 WA;     // walker: how much it is walking, how far its hand is raised
+uniform vec3 WA;     // walker: how much it is walking, how far its hand is raised, where its trail ends
 uniform vec4 EX;     // extras on/off: radar signal, wildlife, dust devil, Milky Way
 #define SS smoothstep
 #define PH G.x
 #define RA G.y
 #define SP G.z
 #define NP G.w
-const float TRAIL_END = -17.7;   // the walker turns back at x = -18 (see WALK in the script)
 
-vec3 Ls, Lm, Lk, Kc, Amb; float Ws, Wm, gPx;
+vec3 Ls, Lm, Lk, Kc, Amb; float Ws, Wm, Hs, gPx;   // Hs: how high the sun is (0 on the horizon, 1 well up)
 // how far each build stage has come (0 = not yet, 1 = done)
 float kPl, kP1, kRep, kDet, kLit, kSky, kMat, kFin;
-float gSteps; bool gExact;
+float gSteps; bool gExact, gShadow;   // gShadow: figures skip their bounding-sphere shortcut, which would smudge soft shadows
 
 // ---- noise ----
 float h12(vec2 p){ p = fract(p*vec2(233.34, 851.73)); p += dot(p, p+23.45); return fract(p.x*p.y); }
@@ -240,7 +241,7 @@ vec2 walker(vec3 p){
   if(kFin <= 0.0) return vec2(1e3, 9.0);
   vec3 w = p-vec3(WS.x, 0.0, WS.y);
   float b = length(w-vec3(0.0,1.7,0.0))-2.2;
-  if(b > 0.5 && !gExact) return vec2(b, 9.0);
+  if(b > 0.5 && !gExact && !gShadow) return vec2(b, 9.0);
   float c = cos(WS.z), s = sin(WS.z);
   w.xz = vec2(c*w.x + s*w.z, -s*w.x + c*w.z);     // turn into the walker's own frame: +x is forward
   float m = M, lr = 0.15+0.03*m, wk = WA.x, ph = WS.w;
@@ -272,7 +273,7 @@ vec2 roo(vec3 p, float vis){
   float air = abs(sin(x/4.6*3.14159));              // one hop every 4.6 units: 0 on landing, 1 at the top
   vec3 q = p-vec3(x, 1.25*air+0.04, 58.0);
   float b = length(q-vec3(0.0,1.3,0.0))-2.4;
-  if(b > 0.5 && !gExact) return vec2(b, 11.0);
+  if(b > 0.5 && !gExact && !gShadow) return vec2(b, 11.0);
   float a = 0.35*air, c = cos(a), s = sin(a);        // tips forward in the air
   vec2 r0 = q.xy-vec2(0.0,1.0); q.xy = vec2(c*r0.x-s*r0.y, s*r0.x+c*r0.y)+vec2(0.0,1.0);
   vec3 qa = vec3(q.xy, abs(q.z));
@@ -292,7 +293,7 @@ vec2 fox(vec3 p, float vis){
   float X = 120.0, x = X-mod(T*2.6, 2.0*X);
   vec3 q = p-vec3(x, 0.26, 40.0);
   float b = length(q-vec3(0.0,0.6,0.0))-1.6;
-  if(b > 0.5 && !gExact) return vec2(b, 12.0);
+  if(b > 0.5 && !gExact && !gShadow) return vec2(b, 12.0);
   q.x = -q.x;                                         // trots right to left
   float ph = T*2.6/0.7*6.2832, bob = 0.025*abs(cos(ph));
   q.y -= bob;
@@ -330,13 +331,21 @@ vec3 nrm(vec3 p){
 
 float shadow(vec3 ro, vec3 rd){
   if(max(Kc.x, Kc.z) < 0.01) return 1.0;
-  float res = 1.0, t = 0.05;
-  for(int i=0;i<56;i++){
+  float res = 1.0, t = 0.05, ph = 1e10;
+  gShadow = true;                       // penumbra needs true distances, not distances to bounding spheres
+  for(int i=0;i<72;i++){
     float h = scene(ro+rd*t).x;
-    res = min(res, 10.0*h/t);
-    t += clamp(h, 0.04, 4.0);
+    // two neighbouring distance spheres give where the ray passed closest to the surface between samples,
+    // so long low-sun steps can't skip a thin leg and leave light streaks in the shadow
+    // (only valid while h < 2·ph; after a minimum-size step it may not be, so fall back to the plain h/t estimate)
+    float y = h*h/(2.0*ph), d = sqrt(max(h*h-y*y, 0.0));
+    if(y >= h){ y = 0.0; d = h; }
+    res = min(res, 16.0*d/max(t-y, 1e-4));
+    ph = h;
+    t += clamp(h, 0.03, 2.5);
     if(res < 0.002 || t > 160.0) break;
   }
+  gShadow = false;
   return clamp(res, 0.0, 1.0);
 }
 
@@ -351,9 +360,11 @@ vec3 skyBase(vec3 rd){
   a = mix(a, vec3(0.18,0.22,0.58), SS(0.04,0.16,y));
   a = mix(a, vec3(0.012,0.035,0.11), SS(0.14,0.5,y));
   a = mix(a, vec3(0.004,0.012,0.05), SS(0.5,1.0,y));
-  vec3 c = mix(d, a, M);
+  d *= mix(vec3(1.0), vec3(0.85,0.9,1.15), M);                                  // arctic sunsets are cooler
+  vec3 dy = mix(mix(vec3(0.85,0.75,0.6), vec3(0.78,0.85,0.95), M), vec3(0.12,0.32,0.75), SS(0.0,0.5,y));  // day
+  vec3 c = mix(mix(dy, d, SS(0.1,0.33,DN)), a, SS(0.38,0.8,DN));                // day → sunset → night
   float sd = max(dot(rd,Ls), 0.0);
-  c += Ws*(vec3(1.2,0.55,0.18)*pow(sd,6.0)*0.9 + vec3(1.0,0.7,0.35)*pow(sd,48.0)*1.5);
+  c += Ws*(mix(vec3(1.2,0.55,0.18), vec3(0.6,0.57,0.5), Hs)*pow(sd,mix(6.0,18.0,Hs))*mix(0.9,0.4,Hs) + mix(vec3(1.0,0.7,0.35), vec3(1.0,0.95,0.85), Hs)*pow(sd,48.0)*1.5);
   float md = max(dot(rd,Lm), 0.0);
   c += Wm*(vec3(0.55,0.5,0.75)*pow(md,12.0)*0.5 + vec3(0.8,0.75,0.85)*pow(md,200.0)*0.8);
   return c;
@@ -370,8 +381,11 @@ vec3 clouds(vec3 rd, vec3 c){
   float n2 = fbm(uv*1.3 + normalize(Ls.xz)*0.08);
   float lit = clamp(0.5+(n-n2)*4.0, 0.0, 1.0);
   float sd = max(dot(rd,Ls), 0.0);
+  float dusk = SS(0.1,0.33,DN), night = SS(0.38,0.8,DN);
   vec3 dark = mix(vec3(0.2,0.08,0.22), vec3(0.06,0.05,0.16), SS(0.05,0.4,rd.y));
   vec3 lite = mix(vec3(1.3,0.5,0.28), vec3(0.9,0.38,0.5), SS(0.03,0.35,rd.y))*(0.6+0.8*pow(sd,4.0));
+  dark = mix(mix(vec3(0.55,0.58,0.65), dark, dusk), vec3(0.015,0.02,0.04), night);   // grey bellies by day, black at night
+  lite = mix(mix(vec3(1.15,1.12,1.08), lite, dusk), vec3(0.06,0.07,0.11), night);
   return mix(c, mix(dark, lite, lit*(Ws*0.8+0.2)), cov*0.92);
 }
 
@@ -404,7 +418,7 @@ vec3 aurora(vec3 rd){
 }
 
 vec3 discs(vec3 rd, vec3 c){
-  c = mix(c, vec3(4.0,2.6,1.4), Ws*SS(0.99955,0.99975,dot(rd,Ls)));
+  c = mix(c, mix(vec3(4.0,2.6,1.4), vec3(4.0,3.8,3.4), Hs), Ws*SS(0.99955,0.99975,dot(rd,Ls)));
   float disc = SS(0.99955,0.99972,dot(rd,Lm));
   if(disc > 0.0){
     vec3 lp = rd-Lm;
@@ -421,61 +435,94 @@ vec3 hills(vec3 rd, vec3 c){
   if(rd.y > mix(hd, ha, m)) return c;
   float sn = noise(vec2(a*9.0+rd.y*40.0, 3.0));
   vec3 hc = mix(vec3(0.12,0.05,0.12), mix(vec3(0.20,0.22,0.48), vec3(0.55,0.5,0.72), SS(0.35,0.7,sn)), m);
+  hc = mix(mix(vec3(0.5,0.38,0.32), vec3(0.65,0.68,0.78), m), hc, SS(0.15,0.35,DN));   // hazy blue-grey by day
   return mix(hc, c, 0.3);
 }
 
-// ---- radar signal: rays leave the array, bounce off the ionosphere and come down beyond the horizon ----
-// glow of a 3D segment a→b seen along the view ray, plus a pulse at fraction pos along it
-float segGlow(vec3 o, vec3 d, vec3 a, vec3 b, float pos){
-  vec3 u = b-a, w0 = o-a;
-  float B = dot(d,u), C = dot(u,u), D = dot(d,w0), E = dot(u,w0);
-  float tc = clamp((E-B*D)/max(C-B*B, 1e-6), 0.0, 1.0);    // closest point on the segment to the ray
-  vec3 q = a+u*tc;
-  float sc = max(dot(q-o, d), 1e-3);
-  float ang = length(o+d*sc-q)/sc;                          // how far off the ray, as an angle
-  float core = exp(-ang*ang/(gPx*gPx)), halo = exp(-ang/(gPx*6.0));
-  float pulse = exp(-pow((tc-pos)*sqrt(C)/14.0, 2.0))*step(-0.05,pos)*step(pos,1.05);
-  return 0.35*(core+0.4*halo) + pulse*(3.0*core+1.2*halo);
+// ---- radar signal: echoes from far beyond the horizon, received by the array ----
+// The poles are a receive array. An echo rises from a target far over the horizon, is bent back down by the
+// ionosphere, and arrives as a plane wave across the whole array, broadside to the rows (from +x).
+// A plane wave is drawn as its wavefronts: translucent panels square to the direction of travel, marching along
+// the path. They fade out before they reach the poles: the wave washes over the whole array, not one point.
+const float HI = 150.0, EL = 0.3;                          // ionosphere height, arrival elevation (about 17°)
+// wavefronts on one straight leg: from P travelling along d for length L; panels span ±hz in z around zm
+float fronts(vec3 o, vec3 rd, vec3 P, vec3 d, float L, float s0, float zm, float hz, vec2 fadeIn, vec2 fadeOut){
+  vec3 w = vec3(-d.y, d.x, 0.0);                           // across the beam, in the vertical plane
+  float dd = dot(rd, d), od = dot(o-P, d), acc = 0.0;
+  if(abs(dd) < 1e-3) return 0.0;
+  for(int k=0;k<12;k++){
+    float s = mod(T*45.0 + s0 + float(k)*L/12.0, L);      // this wavefront's distance along the leg
+    float t = (s-od)/dd;
+    if(t <= 0.0) continue;
+    vec3 p = o+rd*t, c = P+d*s;
+    float wc = abs(dot(p-c, w)), zc = p.z-zm, a = s/L;
+    float px = max(gPx*t*0.6, 0.6);                        // one pixel's width at this distance
+    float panel = 0.12*SS(40.0+px, 40.0-px, wc)             // faint fill, 80 units deep
+                + exp(-pow((wc-40.0)/px, 2.0));             // bright top and bottom edges
+    acc += panel*SS(hz, hz*0.75, abs(zc))*SS(fadeIn.x, fadeIn.y, a)*SS(fadeOut.y, fadeOut.x, a);
+  }
+  return acc;
 }
 vec3 signal(vec3 rd){
   if(rd.y <= 0.0) return vec3(0.0);
-  const float HI = 150.0;                                   // ionosphere height
-  vec3 o = CO, S = vec3(0.0, PH, 20.0), acc = vec3(0.0);
-  vec3 P = o + rd*((HI-o.y)/rd.y);                          // where this pixel meets the ionosphere
-  for(int i=0;i<5;i++){
-    float fi = float(i), az = (fi-2.0)*0.22, el = 0.38+0.12*mod(fi,2.0);
-    vec3 dir = vec3(sin(az)*cos(el), sin(el), cos(az)*cos(el));
-    vec3 A = S + dir*((HI-S.y)/dir.y);                      // bounce point
-    vec3 D = A + vec3(dir.x,-dir.y,dir.z)*(HI/dir.y);      // lands at ground level, far over the horizon
-    float s = fract(T*0.07 + fi*0.21)*2.0;                  // pulse: 0..1 going up, 1..2 coming down
-    float g = segGlow(o, rd, S, A, s) + segGlow(o, rd, A, D, s-1.0);
-    float since = (s-1.0)*length(A-S);                      // a ring spreads over the ionosphere after each bounce
-    float ring = since > 0.0 ? exp(-abs(length(P.xz-A.xz)-since*0.35)/4.0)*exp(-since/250.0)*0.5 : 0.0;
-    acc += vec3(0.45,1.0,0.9)*g + vec3(0.6,0.9,1.0)*ring;
-  }
-  return acc*0.5*SS(0.0,0.04,rd.y);
+  vec3 o = CO;
+  float Lz = max((NP-1.0)*SP, 20.0), zm = 0.5*Lz, hz = 0.65*Lz;   // the wave is a little wider than the array
+  float yE = PH*0.5, xA = RA + (HI-yE)/tan(EL), xF = xA + HI/tan(EL);
+  vec3 F = vec3(xF, 0.0, zm), A = vec3(xA, HI, zm), E = vec3(RA, yE, zm);
+  float Lu = length(A-F), Ld = length(E-A);
+  float g = fronts(o, rd, F, (A-F)/Lu, Lu, 0.0, zm, hz, vec2(0.0, 0.2), vec2(1.0, 1.0))        // rising from the target area
+          + fronts(o, rd, A, (E-A)/Ld, Ld, Lu, zm, hz, vec2(0.0, 0.05), vec2(0.45, 0.8));     // coming down onto the array
+  // where the ionosphere bends the wave back down, it glows faintly
+  vec3 P = o + rd*((HI-o.y)/rd.y);
+  float zk = SS(hz, hz*0.75, abs(P.z-zm));
+  float bend = exp(-abs(P.x-xA)/30.0)*zk*(0.6+0.4*sin((P.x-xA)*0.15 - T*2.8));
+  return (vec3(0.45,1.0,0.9)*g*0.3 +vec3(0.55,0.85,1.0)*bend*0.12)*SS(0.0, 0.03, rd.y);
 }
 
-// ---- Milky Way: a band around a great circle, clumped and split by dust lanes ----
+// ---- Milky Way: a soft glow with a warm core, dense tiny stars, and dark branching dust lanes ----
 vec3 milkyWay(vec3 rd){
   const vec3 A = vec3(-0.9,0.12,0.42), B = vec3(0.35,0.75,0.56);   // two directions the band passes through
   vec3 n = normalize(cross(A,B)), e1 = normalize(A), e2 = cross(n,e1);
-  float v = dot(rd,n), u = atan(dot(rd,e2), dot(rd,e1));
-  float core = exp(-v*v/0.016), bulge = exp(-pow(u-0.7,2.0)*1.5);
-  float clump = fbm(vec2(u*6.0, v*22.0)), grain = noise(vec2(u*160.0, v*160.0));
-  float lane = exp(-pow(v-0.012*sin(u*5.0), 2.0)/0.0006)*SS(0.4,0.65,fbm(vec2(u*9.0+3.0, v*40.0)));
-  float l = core*(0.3+0.9*clump)*(0.75+0.5*grain*grain)*(1.0-0.75*lane)*(1.0+1.5*bulge);
-  return l*mix(vec3(0.5,0.58,0.9), vec3(1.0,0.86,0.7), bulge*core)*0.09;
+  float v = dot(rd,n);
+  if(abs(v) > 0.45) return vec3(0.0);
+  float u = atan(dot(rd,e2), dot(rd,e1));
+  float bu = u-0.75, bulge = exp(-bu*bu*2.0);                       // the galactic centre swells the band
+  float vc = v - 0.02*sin(u*3.0+1.0);                               // the band wanders a little
+  float wide = exp(-vc*vc/(0.030+0.02*bulge)), core = exp(-vc*vc/(0.004+0.006*bulge));
+  // star clouds: domain-warped fbm, so the bright patches swirl instead of sitting in blobs
+  vec2 q = vec2(u*5.0, vc*18.0);
+  vec2 wq = q + vec2(fbm3(q*0.7+1.3), fbm3(q*0.7+7.1))*1.4;
+  float cloud = fbm(wq);
+  // dust: thin ridges of warped noise branch through the band, and a rift splits its centre
+  float ridge = 1.0-abs(2.0*fbm(wq*1.8+4.0)-1.0);
+  float lanes = SS(0.88, 0.98, ridge)*exp(-vc*vc/0.004);
+  float rift = exp(-pow(vc-0.01*sin(u*6.0)-0.008*(cloud-0.5), 2.0)/0.00012)*SS(0.35, 0.6, cloud);
+  float dust = clamp(lanes*0.6 + rift*0.8, 0.0, 0.9);
+  float glow = (0.35*wide + 0.9*core*(0.6+0.8*cloud))*(0.5+1.2*SS(0.3, 0.8, cloud))*(1.0+2.0*bulge*core);
+  // resolved stars: two layers of tiny points, far more of them inside the band
+  float st = 0.0;
+  for(int i=0;i<2;i++){
+    float sc = i==0 ? 260.0 : 520.0;
+    vec2 g = vec2(u, v)*sc, c = floor(g), f = fract(g)-0.5;
+    float h = h12(c+float(i)*41.0);
+    if(h > 1.0-(0.04 + 0.5*wide*(0.4+cloud))){
+      vec2 o = vec2(h12(c+3.7), h12(c+9.1))-0.5;
+      float b = h12(c+5.3);
+      st += SS(0.35, 0.0, length(f-o*0.5))*(0.3+0.7*b*b)*(i==0 ? 1.0 : 0.6);
+    }
+  }
+  vec3 col = mix(vec3(0.62,0.72,1.0), vec3(1.0,0.86,0.66), clamp(bulge*core*1.5 + 0.4*core, 0.0, 1.0));
+  return (col*glow*0.07 + vec3(0.9,0.93,1.0)*st*0.35)*(1.0-dust);
 }
 
 vec3 sky(vec3 rd){
   if(kSky <= 0.0) return plainSky(rd);
   vec3 c = skyBase(rd);
-  float night = SS(0.35,0.9,M)*SS(0.02,0.2,rd.y);
+  float night = SS(0.45,0.85,DN)*SS(0.02,0.2,rd.y);
   c += stars(rd)*night*vec3(0.9,0.95,1.0);
   if(EX.w > 0.0) c += milkyWay(rd)*night*EX.w;
   c = discs(rd, c);
-  c += aurora(rd)*SS(0.45,0.95,M);
+  c += aurora(rd)*SS(0.45,0.95,M)*SS(0.5,0.85,DN);        // the aurora needs the arctic and the dark
   c = clouds(rd, c);
   if(EX.x*kFin > 0.0) c += signal(rd)*EX.x*kFin;
   c = hills(rd, c);
@@ -497,7 +544,7 @@ vec3 groundNormal(vec2 xz, float s, float e){
 // the walker's trail: one oval boot print per step on each side, 1.6 apart, the two sides half a stride out of step
 float footprints(vec2 xz){
   float dz = xz.y-WS.y;
-  if(abs(dz) > 0.6 || xz.x > TRAIL_END) return 0.0;
+  if(abs(dz) > 0.6 || xz.x > WA.z) return 0.0;
   float fp = SS(0.5, 0.15, abs(dz))*0.25;           // trodden band
   for(int i=0;i<2;i++){
     float sd = i==0 ? 1.0 : -1.0, x = xz.x - (i==0 ? 0.0 : 0.8);
@@ -505,7 +552,7 @@ float footprints(vec2 xz){
     vec2 q = vec2(x-id*1.6-0.8+j*0.15, dz-sd*0.17+j*0.04);
     fp = max(fp, SS(1.0, 0.7, length(q/vec2(0.22,0.09))));
   }
-  return fp*SS(TRAIL_END, TRAIL_END-0.4, xz.x);
+  return fp*SS(WA.z, WA.z-0.4, xz.x);
 }
 
 vec3 groundCol(vec3 p, vec3 rd, float t){
@@ -524,7 +571,7 @@ vec3 groundCol(vec3 p, vec3 rd, float t){
   vec3 alb = mix(dirt, vec3(0.80,0.86,1.0)*(0.92+0.08*n2), s);
   alb *= 1.0-0.25*s*(1.0-s)*4.0;
   if(kFin > 0.0){   // dents in the snow fall into blue shadow; far away they blur into the trail's average
-    float fp = mix(0.3, footprints(p.xz), SS(110.0, 45.0, t))*SS(0.3, 0.7, s)*kFin*step(abs(p.z-WS.y), 0.6)*SS(TRAIL_END, TRAIL_END-0.4, p.x);
+    float fp = mix(0.3, footprints(p.xz), SS(110.0, 45.0, t))*SS(0.3, 0.7, s)*kFin*step(abs(p.z-WS.y), 0.6)*SS(WA.z, WA.z-0.4, p.x);
     alb = mix(alb, alb*vec3(0.55,0.64,0.82), fp);
   }
   alb = mix(vec3(0.42), alb, kMat);
@@ -681,18 +728,20 @@ void main(){
   vec2 uv = (2.0*gl_FragCoord.xy-R)/R.y;
   kPl = SS(0.0,1.0,B);   kP1 = clamp(B-1.0,0.0,1.0); kRep = clamp(B-2.0,0.0,1.0); kDet = clamp(B-3.0,0.0,1.0);
   kLit = clamp(B-4.0,0.0,1.0); kSky = clamp(B-5.0,0.0,1.0); kMat = clamp(B-6.0,0.0,1.0); kFin = clamp(B-7.0,0.0,1.0);
-  gExact = false;
+  gExact = false; gShadow = false;
 
-  // light: the sun sets as the moon rises, along the same bearing
-  float es = mix(0.022, -0.10, SS(0.0,0.6,M)) + LA.y;
-  float em = mix(-0.08, 0.19, SS(0.3,1.0,M)) + LA.y;
-  float az = -0.433 + LA.x;
+  // light: the time of day moves the sun and moon along the same bearing
+  float es = 0.022 + 0.85*(1.0-SS(0.0,0.33,DN)) - 0.17*SS(0.33,0.6,DN);   // high at midday, on the horizon at sunset
+  float em = mix(-0.08, 0.19, SS(0.42,1.0,DN));
+  float az = -0.433 + LB;
+  Hs = SS(0.03,0.35,es);
   Ls = normalize(vec3(sin(az), es, cos(az)));
   Lm = normalize(vec3(sin(az)*0.95+0.04, em, cos(az)));
   Ws = SS(-0.05,0.02,es); Wm = SS(-0.03,0.08,em);
-  Kc = vec3(3.2,1.55,0.6)*Ws + vec3(0.78,0.94,1.36)*Wm;
+  Kc = mix(vec3(3.2,1.55,0.6), vec3(3.0,2.75,2.4), Hs)*Ws + vec3(0.78,0.94,1.36)*Wm;   // orange low sun, white high sun
   Lk = normalize(Ls*(Ws+0.001) + Lm*Wm);
-  Amb = mix(vec3(0.30,0.18,0.32), vec3(0.08,0.14,0.30), SS(0.0,0.8,M)) + vec3(0.03,0.10,0.06)*SS(0.5,1.0,M);
+  Amb = mix(mix(vec3(0.32,0.40,0.55), vec3(0.30,0.18,0.32), SS(0.1,0.33,DN)), vec3(0.08,0.14,0.30), SS(0.38,0.8,DN))
+      + vec3(0.03,0.10,0.06)*SS(0.5,1.0,M)*SS(0.5,0.85,DN);                // blue sky fill, purple dusk, aurora green
   Kc = mix(vec3(2.2)*max(clamp(Ws+Wm,0.0,1.0),0.35), Kc, kSky);   // neutral light until the sky arrives
   Amb = mix(vec3(0.20,0.21,0.24), Amb, kSky);
 
@@ -707,7 +756,7 @@ void main(){
   gPx = px;
 
   // heat shimmer: the air just above the hot ground wobbles upward (poles are traced through still air)
-  float heatAmt = (1.0-SS(0.1,0.45,M))*kFin*step(V,0.5);
+  float heatAmt = (1.0-SS(0.1,0.45,M))*(1.0-SS(0.4,0.6,DN))*kFin*step(V,0.5);
   float hm = exp(-abs(rd.y+0.006)*55.0)*heatAmt;
   if(hm > 0.01){
     vec2 w = vec2(noise(vec2(uv.x*28.0, uv.y*240.0-T*7.0)), noise(vec2(uv.x*55.0+9.0, uv.y*180.0-T*5.0)))-0.5;
@@ -744,13 +793,13 @@ void main(){
         col = mix(col, fog(objCol(p, rd0, scene(p).y), rd0, h.w), 1.0-clamp(h.z,0.0,1.0));
       }
     }
-    float dd = EX.z*kFin*(1.0-SS(0.15,0.45,M));
+    float dd = EX.z*kFin*(1.0-SS(0.15,0.45,M))*(1.0-SS(0.4,0.6,DN));
     if(dd > 0.0){
       vec4 dv = dustDevil(ro, rd0, min(min(h.x, tg0), 400.0));
       if(dv.a > 0.001) col = mix(col, fog(dv.rgb/dv.a, rd0, 150.0), dv.a*dd);
     }
     col += vec3(0.85,0.9,1.0)*snowfall(uv)*SS(0.55,1.0,M)*0.6*kMat;
-    col = mix(col, vec3(0.012,0.010,0.012), flies(uv, R.x/R.y)*(1.0-SS(0.05,0.35,M))*kFin);
+    col = mix(col, vec3(0.012,0.010,0.012), flies(uv, R.x/R.y)*(1.0-SS(0.05,0.35,M))*(1.0-SS(0.45,0.65,DN))*kFin);
     col = 1.0-exp(-col*1.4);
     col = pow(clamp(col,0.0,1.0), vec3(0.4545));
     col *= 1.0-0.22*dot(uv*0.42, uv*0.42);
@@ -807,7 +856,7 @@ if(ok){
   gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 3,-1, -1,3]), gl.STATIC_DRAW);
   gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-  ['R','T','M','Z','YP','CO','G','LA','B','V','SH','WS','WA','EX'].forEach(n => u[n] = gl.getUniformLocation(prog, n));
+  ['R','T','M','Z','YP','CO','G','LB','DN','B','V','SH','WS','WA','EX'].forEach(n => u[n] = gl.getUniformLocation(prog, n));
   cv.addEventListener('webglcontextlost', e => { e.preventDefault(); fail('The graphics card reset. Reload the page to restart.'); });
 
   // ---- resolution adapts to keep the frame rate up ----
@@ -864,10 +913,14 @@ if(ok){
   ];
   const stageName = v => v >= 8 ? 'Finished' : STAGES[Math.min(8, Math.floor(v)+1)].t.replace(/^\d · /, '');
   // ---- controls panel ----
-  const DEF = {ph:10, ra:5.34, sp:3.1, np:70, sb:0, se:0, co:0, ch:3.2, cw:0, slice:2.8, bstage:8};
+  const DEF = {ph:10, ra:5.34, sp:3.1, np:70, sb:0, dn:0.33, co:0, ch:3.2, cw:0, slice:2.8, bstage:8};
+  // until it is moved, the day/night slider follows the season: sunset in the outback, night in the arctic
+  let dnAuto = true;
+  const autoDN = m => 0.33 + 0.57*m;
+  const dnName = v => v < 0.1 ? 'Midday' : v < 0.24 ? 'Afternoon' : v < 0.4 ? 'Sunset' : v < 0.6 ? 'Dusk' : v < 0.85 ? 'Night' : 'Midnight';
   const fmt = {
     ph: v => (v*0.54).toFixed(1)+' m', ra: v => (v*0.54).toFixed(1)+' m', sp: v => (v*0.54).toFixed(1)+' m',
-    np: v => String(v), sb: v => (v>0?'+':'')+v+'°', se: v => (v>0?'+':'')+v+'°',
+    np: v => String(v), sb: v => (v>0?'+':'')+v+'°', dn: v => dnName(v) + (dnAuto ? ' · follows the season' : ''),
     co: v => (v>0?'+':'')+v+'°', ch: v => (v*0.54).toFixed(1)+' m', cw: v => (v*0.54).toFixed(0)+' m',
     slice: v => (v*0.54).toFixed(1)+' m', bstage: v => stageName(v)
   };
@@ -974,19 +1027,21 @@ if(ok){
   });
 
   // ---- extras ----
-  const ex = [0, 0, 0, 0];
+  const ex = [0, 0, 0, 0, 0];   // radar signal, wildlife, dust devil, Milky Way, walker walks
   const exBtns = document.querySelectorAll('#extras button');
   const showEx = () => exBtns.forEach(b => b.setAttribute('aria-pressed', ex[+b.dataset.x] === 1));
-  exBtns.forEach(b => b.onclick = () => { const i = +b.dataset.x; ex[i] = 1-ex[i]; showEx(); });
-  $('resetAll').addEventListener('click', () => { ex.fill(0); showEx(); });
+  exBtns.forEach(b => b.onclick = () => { const i = +b.dataset.x; ex[i] = 1-ex[i]; showEx(); if(i === 4 && wk.seg === 'walk') wk.t = 0; });
+  $('resetAll').addEventListener('click', () => { ex.fill(0); showEx(); dnAuto = true; });
+  $('dn').addEventListener('input', () => { dnAuto = false; showVal('dn'); });
 
   // ---- the walker: walks out, stops to look at the poles, turns, walks back ----
   // stride: each foot swings ±0.4, so the body covers 0.8 per half step and the phase advances π per 0.8
   const WALK = {xa:-31, xb:-18, z:24.4, v:0.75, idle:7, turn:1.6};
-  const wk = {seg:'walk', t:1, dir:1, x:-24.5, h:0, h0:0, ph:0, wa:1, raise:0};
+  const wk = {seg:'walk', t:0, dir:1, x:-24.5, h:0, h0:0, ph:0, wa:0, raise:0, trail:-24.2};
   const clamp01 = x => Math.max(0, Math.min(1, x));
   const stepWalker = dt => {
-    wk.t += dt;
+    if(!ex[4]){ wk.wa = Math.max(0, wk.wa-dt*3); wk.raise = Math.max(0, wk.raise-dt*2); return; }   // standing still
+    wk.t += dt; wk.trail = Math.max(wk.trail, wk.x+0.3);   // footprints reach as far as it has walked
     if(wk.seg === 'walk'){
       const target = wk.dir > 0 ? WALK.xb : WALK.xa, left = (target-wk.x)*wk.dir;
       wk.wa = Math.max(0.12, Math.min(1, wk.t/0.8, left/0.6));
@@ -1003,9 +1058,7 @@ if(ok){
     }
   };
 
-  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  if(still){ wk.seg = 'still'; wk.wa = 0; }
-  if(still) mode = 'manual';
+  if(matchMedia('(prefers-reduced-motion: reduce)').matches) mode = 'manual';
   if(location.hash === '#wallpaper') chrome.forEach(e => e.classList.add('hide'));
   showPlay(mode === 'auto');
 
@@ -1013,10 +1066,11 @@ if(ok){
   const t0 = performance.now(); let last = t0, statT = 0;
   const frame = now => {
     const dt = Math.min(100, now-last); last = now; adapt(dt, now);
-    if(wk.seg !== 'still') stepWalker(dt/1000);
+    stepWalker(dt/1000);
     if(mode === 'auto'){ autoT += dt/1000; mix = autoMix(autoT); }
     else if(mode === 'tween'){ const k = Math.min(1, (now-tw.t0)/tw.d); mix = tw.a+(tw.b-tw.a)*ease(k); if(k >= 1) mode = 'manual'; }
     if(!dragging) sl.value = mix;
+    if(dnAuto){ const v = autoDN(mix); if(Math.abs(v-val('dn')) > 0.0005){ $('dn').value = v; showVal('dn'); } }
     sl.setAttribute('aria-valuetext', Math.round((1-mix)*100) + '% outback, ' + Math.round(mix*100) + '% arctic');
 
     if(camTw){
@@ -1042,9 +1096,9 @@ if(ok){
     gl.uniform1f(u.Z, Zm); gl.uniform2f(u.YP, yaw0-th, pitch);
     gl.uniform3f(u.CO, cx, ch, cz);
     gl.uniform4f(u.G, val('ph'), val('ra')/2, val('sp'), val('np'));
-    gl.uniform2f(u.LA, val('sb')*Math.PI/180, val('se')*Math.PI/180);
+    gl.uniform1f(u.LB, val('sb')*Math.PI/180); gl.uniform1f(u.DN, val('dn'));
     gl.uniform1f(u.B, B); gl.uniform1f(u.V, view); gl.uniform1f(u.SH, val('slice'));
-    gl.uniform4f(u.WS, wk.x, WALK.z, wk.h, wk.ph); gl.uniform2f(u.WA, wk.wa, wk.raise);
+    gl.uniform4f(u.WS, wk.x, WALK.z, wk.h, wk.ph); gl.uniform3f(u.WA, wk.wa, wk.raise, wk.trail);
     gl.uniform4f(u.EX, ex[0], ex[1], ex[2], ex[3]);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
