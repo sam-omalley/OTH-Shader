@@ -86,6 +86,15 @@ button:focus-visible,input:focus-visible{outline:2px solid #ffc46b;outline-offse
   <div class="sl"><label for="sp">Spacing along a row</label><output id="spO"></output><input id="sp" type="range" min="1.2" max="10" step="0.05" value="3.1"></div>
   <div class="sl"><label for="np">Poles per row</label><output id="npO"></output><input id="np" type="range" min="1" max="250" step="1" value="70"></div>
 
+  <h3>Extras</h3>
+  <div class="seg" id="extras">
+    <button data-x="0" aria-pressed="false">Radar signal</button>
+    <button data-x="1" aria-pressed="false">Wildlife</button>
+    <button data-x="2" aria-pressed="false">Dust devil</button>
+    <button data-x="3" aria-pressed="false">Milky Way</button>
+  </div>
+  <p class="note">The dust devil only shows in the outback. The Milky Way only shows at night.</p>
+
   <h3>Light</h3>
   <div class="sl"><label for="sb">Sun and moon bearing</label><output id="sbO"></output><input id="sb" type="range" min="-120" max="120" step="0.5" value="0"></div>
   <div class="sl"><label for="se">Sun and moon height</label><output id="seO"></output><input id="se" type="range" min="-3" max="45" step="0.25" value="0"></div>
@@ -128,14 +137,17 @@ uniform vec2 LA;     // extra light bearing and height (radians)
 uniform float B;     // build stage 0..8 (8 = finished)
 uniform float V;     // view: 0 picture, 1 ray effort, 2 normals, 3 distance slice
 uniform float SH;    // slice height
+uniform vec4 WS;     // walker x, z, heading, stride phase
+uniform vec2 WA;     // walker: how much it is walking, how far its hand is raised
+uniform vec4 EX;     // extras on/off: radar signal, wildlife, dust devil, Milky Way
 #define SS smoothstep
 #define PH G.x
 #define RA G.y
 #define SP G.z
 #define NP G.w
-const vec3 WK = vec3(-24.5, 0.0, 24.4);   // the walker
+const float TRAIL_END = -17.7;   // the walker turns back at x = -18 (see WALK in the script)
 
-vec3 Ls, Lm, Lk, Kc, Amb; float Ws, Wm;
+vec3 Ls, Lm, Lk, Kc, Amb; float Ws, Wm, gPx;
 // how far each build stage has come (0 = not yet, 1 = done)
 float kPl, kP1, kRep, kDet, kLit, kSky, kMat, kFin;
 float gSteps; bool gExact;
@@ -226,25 +238,90 @@ vec2 poles(vec3 p){
 // ---- the lone walker ----
 vec2 walker(vec3 p){
   if(kFin <= 0.0) return vec2(1e3, 9.0);
-  vec3 w = p-WK;
+  vec3 w = p-vec3(WS.x, 0.0, WS.y);
   float b = length(w-vec3(0.0,1.7,0.0))-2.2;
   if(b > 0.5 && !gExact) return vec2(b, 9.0);
-  float m = M, lr = 0.15+0.03*m;
-  vec2 r = vec2(sdCap(w, vec3(0.05,1.6,0.14), vec3(0.42,0.12,0.16), lr), 7.0);
-  r = U(r, vec2(sdCap(w, vec3(-0.05,1.6,-0.14), vec3(-0.38,0.12,-0.16), lr), 7.0));
-  r = U(r, vec2(sdCap(w, vec3(0.40,0.09,0.16), vec3(0.62,0.08,0.16), 0.1), 7.0));
-  r = U(r, vec2(sdCap(w, vec3(-0.40,0.09,-0.16), vec3(-0.18,0.08,-0.16), 0.1), 7.0));
-  r = U(r, vec2(sdCap(w, vec3(0.0,1.72,0.0), vec3(0.03,2.55,0.0), 0.34+0.12*m), 6.0));
+  float c = cos(WS.z), s = sin(WS.z);
+  w.xz = vec2(c*w.x + s*w.z, -s*w.x + c*w.z);     // turn into the walker's own frame: +x is forward
+  float m = M, lr = 0.15+0.03*m, wk = WA.x, ph = WS.w;
+  // gait: each foot swings on a sine, half a cycle apart, and lifts while it swings forward
+  float st = sin(ph)*wk, cs = cos(ph);
+  float fa = 0.02+0.4*st, fb = 0.02-0.4*st;
+  float la = 0.12*max(cs,0.0)*wk, lb = 0.12*max(-cs,0.0)*wk;
+  float bob = 0.04*cos(2.0*ph)*wk + 0.012*sin(T*1.6)*(1.0-wk);   // step bounce, or a slow breath standing still
+  float lean = 0.06*wk;
+  vec2 r = vec2(sdCap(w, vec3(0.0,1.6+bob,0.14), vec3(fa,0.12+la,0.16), lr), 7.0);
+  r = U(r, vec2(sdCap(w, vec3(0.0,1.6+bob,-0.14), vec3(fb,0.12+lb,-0.16), lr), 7.0));
+  r = U(r, vec2(sdCap(w, vec3(fa-0.02,0.09+la,0.16), vec3(fa+0.2,0.08+la,0.16), 0.1), 7.0));
+  r = U(r, vec2(sdCap(w, vec3(fb-0.02,0.09+lb,-0.16), vec3(fb+0.2,0.08+lb,-0.16), 0.1), 7.0));
+  r = U(r, vec2(sdCap(w, vec3(0.0,1.72+bob,0.0), vec3(0.03+lean,2.55+bob,0.0), 0.34+0.12*m), 6.0));
   float aw = 0.36+0.08*m, ar = 0.11+0.04*m;
-  r = U(r, vec2(sdCap(w, vec3(0.0,2.55,aw), vec3(0.32,1.85,aw+0.06), ar), 6.0));
-  r = U(r, vec2(sdCap(w, vec3(0.0,2.55,-aw), vec3(-0.3,1.9,-aw-0.06), ar), 6.0));
-  r = U(r, vec2(length(w-vec3(0.05,3.05,0.0))-(0.24+0.1*m), 8.0));
-  r = U(r, vec2(sdCyl(w-vec3(0.05,3.22,0.0), 0.42, -0.02, 0.02)+SS(0.3,0.6,m)*2.0, 7.0));
+  // arms swing against the legs; standing, one hand comes up to shade the eyes
+  vec3 ha = mix(vec3(0.05-0.3*st, 1.85+bob, aw+0.06), vec3(0.34+lean, 3.02+bob, 0.14), WA.y);
+  r = U(r, vec2(sdCap(w, vec3(lean,2.55+bob,aw), ha, ar), 6.0));
+  r = U(r, vec2(sdCap(w, vec3(lean,2.55+bob,-aw), vec3(0.05+0.3*st,1.88+bob,-aw-0.06), ar), 6.0));
+  r = U(r, vec2(length(w-vec3(0.05+lean,3.05+bob,0.0))-(0.24+0.1*m), 8.0));
+  r = U(r, vec2(sdCyl(w-vec3(0.05+lean,3.22+bob,0.0), 0.42, -0.02, 0.02)+SS(0.3,0.6,m)*2.0, 7.0));
   r.x += (1.0-kFin)*1.2;
   return r;
 }
 
-vec2 scene(vec3 p){ return U(poles(p), walker(p)); }
+// ---- wildlife: a red kangaroo hops across the outback, an arctic fox trots across the snow ----
+vec2 roo(vec3 p, float vis){
+  float X = 160.0, x = mod(T*7.0, 2.0*X)-X;
+  float air = abs(sin(x/4.6*3.14159));              // one hop every 4.6 units: 0 on landing, 1 at the top
+  vec3 q = p-vec3(x, 1.25*air+0.04, 58.0);
+  float b = length(q-vec3(0.0,1.3,0.0))-2.4;
+  if(b > 0.5 && !gExact) return vec2(b, 11.0);
+  float a = 0.35*air, c = cos(a), s = sin(a);        // tips forward in the air
+  vec2 r0 = q.xy-vec2(0.0,1.0); q.xy = vec2(c*r0.x-s*r0.y, s*r0.x+c*r0.y)+vec2(0.0,1.0);
+  vec3 qa = vec3(q.xy, abs(q.z));
+  float d = sdCap(q, vec3(-0.3,1.0,0.0), vec3(0.25,1.75,0.0), 0.36);                   // body
+  d = min(d, length(q-vec3(-0.35,0.85,0.0))-0.42);                                       // haunches
+  d = min(d, sdCap(q, vec3(-0.6,0.8,0.0), vec3(-1.75,0.12+0.5*air,0.0), 0.1));           // tail
+  d = min(d, length(q-vec3(0.5,2.15,0.0))-0.19);                                         // head
+  d = min(d, sdCap(q, vec3(0.5,2.12,0.0), vec3(0.82,2.02,0.0), 0.09));                   // snout
+  d = min(d, sdCap(qa, vec3(0.42,2.28,0.07), vec3(0.36,2.58,0.11), 0.045));              // ears
+  d = min(d, sdCap(qa, vec3(0.38,1.55,0.15), vec3(0.6,1.25,0.12), 0.06));                // arms
+  vec3 heel = vec3(-0.2-0.35*air, 0.08, 0.17);
+  d = min(d, sdCap(qa, vec3(-0.3,0.7,0.17), heel, 0.09));                                // shins
+  d = min(d, sdCap(qa, heel, heel+vec3(0.5*(1.0-0.6*air), -0.3*air, 0.0), 0.07));       // long feet
+  return vec2(d + (1.0-vis*SS(1.0,0.85,abs(x)/X))*2.0, 11.0);
+}
+vec2 fox(vec3 p, float vis){
+  float X = 120.0, x = X-mod(T*2.6, 2.0*X);
+  vec3 q = p-vec3(x, 0.26, 40.0);
+  float b = length(q-vec3(0.0,0.6,0.0))-1.6;
+  if(b > 0.5 && !gExact) return vec2(b, 12.0);
+  q.x = -q.x;                                         // trots right to left
+  float ph = T*2.6/0.7*6.2832, bob = 0.025*abs(cos(ph));
+  q.y -= bob;
+  vec3 qa = vec3(q.xy, abs(q.z));
+  float d = sdCap(q, vec3(-0.38,0.55,0.0), vec3(0.3,0.6,0.0), 0.19);                     // body
+  d = min(d, length(q-vec3(0.55,0.78,0.0))-0.15);                                        // head
+  d = min(d, sdCap(q, vec3(0.6,0.76,0.0), vec3(0.82,0.7,0.0), 0.055));                   // snout
+  d = min(d, sdCap(qa, vec3(0.5,0.88,0.07), vec3(0.5,1.0,0.08), 0.035));                 // ears
+  d = min(d, sdCap(q, vec3(-0.45,0.58,0.0), vec3(-1.0,0.42+0.05*sin(ph),0.0), 0.12));    // brush tail
+  for(int i=0;i<4;i++){                               // trot: diagonal legs move together
+    float fi = float(i), hx = i<2 ? 0.25 : -0.3, z = mod(fi,2.0) < 0.5 ? 0.1 : -0.1;
+    float lp = ph + (i==0 || i==3 ? 0.0 : 3.14159);
+    d = min(d, sdCap(q, vec3(hx,0.5,z), vec3(hx+0.14*sin(lp), 0.03+0.06*max(cos(lp),0.0), z), 0.045));
+  }
+  return vec2(d + (1.0-vis*SS(1.0,0.85,abs(x)/X))*1.5, 12.0);
+}
+vec2 wildlife(vec3 p){
+  float a = EX.y*kFin, vr = a*(1.0-SS(0.35,0.55,M)), vf = a*SS(0.45,0.65,M);
+  vec2 r = vec2(1e3, 11.0);
+  if(vr > 0.01) r = U(r, roo(p, vr));
+  if(vf > 0.01) r = U(r, fox(p, vf));
+  return r;
+}
+
+vec2 scene(vec3 p){
+  vec2 r = U(poles(p), walker(p));
+  if(EX.y*kFin > 0.0) r = U(r, wildlife(p));
+  return r;
+}
 
 vec3 nrm(vec3 p){
   const vec2 e = vec2(1.0,-1.0)*0.0015;
@@ -347,13 +424,60 @@ vec3 hills(vec3 rd, vec3 c){
   return mix(hc, c, 0.3);
 }
 
+// ---- radar signal: rays leave the array, bounce off the ionosphere and come down beyond the horizon ----
+// glow of a 3D segment a→b seen along the view ray, plus a pulse at fraction pos along it
+float segGlow(vec3 o, vec3 d, vec3 a, vec3 b, float pos){
+  vec3 u = b-a, w0 = o-a;
+  float B = dot(d,u), C = dot(u,u), D = dot(d,w0), E = dot(u,w0);
+  float tc = clamp((E-B*D)/max(C-B*B, 1e-6), 0.0, 1.0);    // closest point on the segment to the ray
+  vec3 q = a+u*tc;
+  float sc = max(dot(q-o, d), 1e-3);
+  float ang = length(o+d*sc-q)/sc;                          // how far off the ray, as an angle
+  float core = exp(-ang*ang/(gPx*gPx)), halo = exp(-ang/(gPx*6.0));
+  float pulse = exp(-pow((tc-pos)*sqrt(C)/14.0, 2.0))*step(-0.05,pos)*step(pos,1.05);
+  return 0.35*(core+0.4*halo) + pulse*(3.0*core+1.2*halo);
+}
+vec3 signal(vec3 rd){
+  if(rd.y <= 0.0) return vec3(0.0);
+  const float HI = 150.0;                                   // ionosphere height
+  vec3 o = CO, S = vec3(0.0, PH, 20.0), acc = vec3(0.0);
+  vec3 P = o + rd*((HI-o.y)/rd.y);                          // where this pixel meets the ionosphere
+  for(int i=0;i<5;i++){
+    float fi = float(i), az = (fi-2.0)*0.22, el = 0.38+0.12*mod(fi,2.0);
+    vec3 dir = vec3(sin(az)*cos(el), sin(el), cos(az)*cos(el));
+    vec3 A = S + dir*((HI-S.y)/dir.y);                      // bounce point
+    vec3 D = A + vec3(dir.x,-dir.y,dir.z)*(HI/dir.y);      // lands at ground level, far over the horizon
+    float s = fract(T*0.07 + fi*0.21)*2.0;                  // pulse: 0..1 going up, 1..2 coming down
+    float g = segGlow(o, rd, S, A, s) + segGlow(o, rd, A, D, s-1.0);
+    float since = (s-1.0)*length(A-S);                      // a ring spreads over the ionosphere after each bounce
+    float ring = since > 0.0 ? exp(-abs(length(P.xz-A.xz)-since*0.35)/4.0)*exp(-since/250.0)*0.5 : 0.0;
+    acc += vec3(0.45,1.0,0.9)*g + vec3(0.6,0.9,1.0)*ring;
+  }
+  return acc*0.5*SS(0.0,0.04,rd.y);
+}
+
+// ---- Milky Way: a band around a great circle, clumped and split by dust lanes ----
+vec3 milkyWay(vec3 rd){
+  const vec3 A = vec3(-0.9,0.12,0.42), B = vec3(0.35,0.75,0.56);   // two directions the band passes through
+  vec3 n = normalize(cross(A,B)), e1 = normalize(A), e2 = cross(n,e1);
+  float v = dot(rd,n), u = atan(dot(rd,e2), dot(rd,e1));
+  float core = exp(-v*v/0.016), bulge = exp(-pow(u-0.7,2.0)*1.5);
+  float clump = fbm(vec2(u*6.0, v*22.0)), grain = noise(vec2(u*160.0, v*160.0));
+  float lane = exp(-pow(v-0.012*sin(u*5.0), 2.0)/0.0006)*SS(0.4,0.65,fbm(vec2(u*9.0+3.0, v*40.0)));
+  float l = core*(0.3+0.9*clump)*(0.75+0.5*grain*grain)*(1.0-0.75*lane)*(1.0+1.5*bulge);
+  return l*mix(vec3(0.5,0.58,0.9), vec3(1.0,0.86,0.7), bulge*core)*0.09;
+}
+
 vec3 sky(vec3 rd){
   if(kSky <= 0.0) return plainSky(rd);
   vec3 c = skyBase(rd);
-  c += stars(rd)*SS(0.35,0.9,M)*vec3(0.9,0.95,1.0)*SS(0.02,0.2,rd.y);
+  float night = SS(0.35,0.9,M)*SS(0.02,0.2,rd.y);
+  c += stars(rd)*night*vec3(0.9,0.95,1.0);
+  if(EX.w > 0.0) c += milkyWay(rd)*night*EX.w;
   c = discs(rd, c);
   c += aurora(rd)*SS(0.45,0.95,M);
   c = clouds(rd, c);
+  if(EX.x*kFin > 0.0) c += signal(rd)*EX.x*kFin;
   c = hills(rd, c);
   return mix(plainSky(rd), c, kSky);
 }
@@ -368,6 +492,20 @@ const vec3 CLAY = vec3(0.3, 0.8, -0.45);   // studio light used before the sun i
 vec3 groundNormal(vec2 xz, float s, float e){
   return normalize(vec3(groundY(xz-vec2(e,0.0),s)-groundY(xz+vec2(e,0.0),s), 2.0*e,
                         groundY(xz-vec2(0.0,e),s)-groundY(xz+vec2(0.0,e),s)));
+}
+
+// the walker's trail: one oval boot print per step on each side, 1.6 apart, the two sides half a stride out of step
+float footprints(vec2 xz){
+  float dz = xz.y-WS.y;
+  if(abs(dz) > 0.6 || xz.x > TRAIL_END) return 0.0;
+  float fp = SS(0.5, 0.15, abs(dz))*0.25;           // trodden band
+  for(int i=0;i<2;i++){
+    float sd = i==0 ? 1.0 : -1.0, x = xz.x - (i==0 ? 0.0 : 0.8);
+    float id = floor(x/1.6), j = h12(vec2(id, sd))-0.5;
+    vec2 q = vec2(x-id*1.6-0.8+j*0.15, dz-sd*0.17+j*0.04);
+    fp = max(fp, SS(1.0, 0.7, length(q/vec2(0.22,0.09))));
+  }
+  return fp*SS(TRAIL_END, TRAIL_END-0.4, xz.x);
 }
 
 vec3 groundCol(vec3 p, vec3 rd, float t){
@@ -385,13 +523,17 @@ vec3 groundCol(vec3 p, vec3 rd, float t){
   dirt = mix(dirt, vec3(0.38,0.36,0.08), tuft*0.8);
   vec3 alb = mix(dirt, vec3(0.80,0.86,1.0)*(0.92+0.08*n2), s);
   alb *= 1.0-0.25*s*(1.0-s)*4.0;
+  if(kFin > 0.0){   // dents in the snow fall into blue shadow; far away they blur into the trail's average
+    float fp = mix(0.3, footprints(p.xz), SS(110.0, 45.0, t))*SS(0.3, 0.7, s)*kFin*step(abs(p.z-WS.y), 0.6)*SS(TRAIL_END, TRAIL_END-0.4, p.x);
+    alb = mix(alb, alb*vec3(0.55,0.64,0.82), fp);
+  }
   alb = mix(vec3(0.42), alb, kMat);
 
   vec3 col = alb*(0.3+0.7*clamp(dot(n, normalize(CLAY)), 0.0, 1.0));
   if(kLit > 0.0){
     vec3 q = cellQ(vec3(p.x,0.0,p.z));
     float ao = 1.0-0.5*exp(-dot(q.xz,q.xz)*5.0)*(1.0-s*0.6)*step(0.0,kP1);
-    vec2 wk = p.xz-WK.xz; ao *= 1.0-0.35*exp(-dot(wk,wk)*1.5)*kFin;
+    vec2 wk = p.xz-WS.xy; ao *= 1.0-0.35*exp(-dot(wk,wk)*1.5)*kFin;
     float sh = shadow(vec3(p.x,h0+0.03,p.z), Lk);
     float dif = clamp(dot(n, normalize(Lk+vec3(0.0,0.45,0.0))), 0.0, 1.0);
     vec3 lit = alb*(Kc*dif*sh + Amb*(0.6+0.4*n.y)*ao);
@@ -411,7 +553,9 @@ vec3 objCol(vec3 p, vec3 rd, float mat){
   vec3 n = nrm(p);
   vec3 alb; float grey = 0.45, spw = 0.2, shin = 16.0, met = 0.0;
   vec3 parka = mix(vec3(0.02,0.02,0.04), vec3(0.55,0.04,0.025), SS(0.3,0.8,M));
-  if(mat > 9.5){ alb = vec3(0.85,0.9,1.0); grey = 0.9; spw = 0.25; shin = 30.0; }
+  if(mat > 11.5){ alb = vec3(0.86,0.88,0.92); grey = 0.85; spw = 0.1; }      // arctic fox
+  else if(mat > 10.5){ alb = vec3(0.42,0.24,0.15); grey = 0.4; spw = 0.1; }  // red kangaroo
+  else if(mat > 9.5){ alb = vec3(0.85,0.9,1.0); grey = 0.9; spw = 0.25; shin = 30.0; }
   else if(mat < 1.5){ alb = mix(vec3(0.42,0.43,0.48), vec3(0.6,0.66,0.78), 0.35*SS(0.5,1.0,M)); spw = 1.0; shin = 50.0; met = 0.6; }
   else if(mat < 2.5){ alb = vec3(0.82,0.8,0.76); grey = 0.8; spw = 0.6; shin = 80.0; }
   else if(mat < 3.5){ alb = vec3(0.06,0.06,0.08); grey = 0.15; spw = 0.4; shin = 30.0; met = 0.3; }
@@ -498,6 +642,34 @@ float flies(vec2 uv, float asp){
   return a;
 }
 
+// ---- dust devil: a twisting funnel of dust, raymarched as a volume inside a bounding cylinder ----
+vec4 dustDevil(vec3 o, vec3 rd, float tmax){
+  vec3 C = vec3(-92.0+6.0*sin(T*0.07), 0.0, 108.0+8.0*sin(T*0.05));   // out on the open plain, left of the sun
+  vec2 oc = o.xz-C.xz;
+  float a = dot(rd.xz,rd.xz), b = dot(oc,rd.xz), c = dot(oc,oc)-121.0, disc = b*b-a*c;
+  if(disc < 0.0) return vec4(0.0);
+  float sq = sqrt(disc), t0 = max((-b-sq)/a, 0.0), t1 = min((-b+sq)/a, tmax);
+  if(t1 <= t0) return vec4(0.0);
+  float dt = (t1-t0)/10.0, tr = 1.0, jit = h12(gl_FragCoord.xy+fract(T)*31.0);
+  vec3 acc = vec3(0.0);
+  vec3 dc = vec3(0.55,0.3,0.16)*(Amb*1.8 + Kc*(0.18+0.35*pow(max(dot(rd,Ls),0.0),4.0)));
+  for(int i=0;i<10;i++){
+    vec3 q = o+rd*(t0+dt*(float(i)+jit))-C;
+    if(q.y < 0.0 || q.y > 50.0) continue;
+    q.xz -= vec2(sin(q.y*0.07+T*0.4), cos(q.y*0.05+T*0.3))*q.y*0.04;   // the column snakes with height
+    float R = 1.6+0.12*q.y, r = length(q.xz);
+    float sp = T*2.5-q.y*0.08, cs = cos(sp), sn = sin(sp);              // spin, twisting faster near the ground
+    vec2 sw = mat2(cs,-sn,sn,cs)*q.xz;
+    float n = noise(sw*0.45 + vec2(0.0, q.y*0.25))*0.65 + noise(sw*1.3 + vec2(5.0, q.y*0.7))*0.35;
+    n = SS(0.3, 0.75, n);                                               // streaky, not smooth
+    float den = SS(R, R*0.5, r)*n*SS(50.0, 15.0, q.y)*(1.0+1.5*SS(6.0, 0.0, q.y))
+              + SS(5.5, 1.5, r)*SS(3.5, 0.0, q.y)*n*1.2;                // dusty skirt at the base
+    float al = 1.0-exp(-den*dt*1.1);
+    acc += tr*al*dc; tr *= 1.0-al;
+  }
+  return vec4(acc, 1.0-tr);
+}
+
 vec3 heat(float x){
   x = clamp(x, 0.0, 1.0);
   vec3 c = mix(vec3(0.03,0.03,0.12), vec3(0.35,0.08,0.55), SS(0.0,0.3,x));
@@ -532,6 +704,7 @@ void main(){
   vec3 rd = normalize(uv.x*rt + uv.y*up + Z*fw);
   vec3 rd0 = rd;
   float px = 3.0/(R.y*Z);
+  gPx = px;
 
   // heat shimmer: the air just above the hot ground wobbles upward (poles are traced through still air)
   float heatAmt = (1.0-SS(0.1,0.45,M))*kFin*step(V,0.5);
@@ -570,6 +743,11 @@ void main(){
         vec3 p = ro+rd0*h.w;
         col = mix(col, fog(objCol(p, rd0, scene(p).y), rd0, h.w), 1.0-clamp(h.z,0.0,1.0));
       }
+    }
+    float dd = EX.z*kFin*(1.0-SS(0.15,0.45,M));
+    if(dd > 0.0){
+      vec4 dv = dustDevil(ro, rd0, min(min(h.x, tg0), 400.0));
+      if(dv.a > 0.001) col = mix(col, fog(dv.rgb/dv.a, rd0, 150.0), dv.a*dd);
     }
     col += vec3(0.85,0.9,1.0)*snowfall(uv)*SS(0.55,1.0,M)*0.6*kMat;
     col = mix(col, vec3(0.012,0.010,0.012), flies(uv, R.x/R.y)*(1.0-SS(0.05,0.35,M))*kFin);
@@ -629,7 +807,7 @@ if(ok){
   gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 3,-1, -1,3]), gl.STATIC_DRAW);
   gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-  ['R','T','M','Z','YP','CO','G','LA','B','V','SH'].forEach(n => u[n] = gl.getUniformLocation(prog, n));
+  ['R','T','M','Z','YP','CO','G','LA','B','V','SH','WS','WA','EX'].forEach(n => u[n] = gl.getUniformLocation(prog, n));
   cv.addEventListener('webglcontextlost', e => { e.preventDefault(); fail('The graphics card reset. Reload the page to restart.'); });
 
   // ---- resolution adapts to keep the frame rate up ----
@@ -682,7 +860,7 @@ if(ok){
     {t:'6 · The sky', f:'sky = ramp(y) + glow(cos θ) + fbm(noise)', d:'A colour ramp, a glow around the sun, and layered noise for the clouds.'},
     {t:'7 · Earth, colour and air', f:'colour = mix(dirt, spinifex, noise(p))', d:'Noise paints the red earth and spinifex, and haze thickens with distance.'},
     {t:'8 · Life', f:'uv += noise(uv, time)', d:'A walker, rippling heat and one fly. Every frame is worked out again from scratch, about 60 times a second.'},
-    {t:'19 KB of maths', f:'no images · no 3D models', d:'Everything you just watched is a few hundred lines of formulas, calculated live for every pixel. The whole page, controls included, is 40 KB.'}
+    {t:'31 KB of maths', f:'no images · no 3D models', d:'Everything you just watched is a few hundred lines of formulas, calculated live for every pixel. The whole page, controls included, is 57 KB.'}
   ];
   const stageName = v => v >= 8 ? 'Finished' : STAGES[Math.min(8, Math.floor(v)+1)].t.replace(/^\d · /, '');
   // ---- controls panel ----
@@ -795,7 +973,39 @@ if(ok){
     if(hidden){ panel.classList.add('hide'); panelBtn.setAttribute('aria-expanded','false'); }
   });
 
-  if(matchMedia('(prefers-reduced-motion: reduce)').matches) mode = 'manual';
+  // ---- extras ----
+  const ex = [0, 0, 0, 0];
+  const exBtns = document.querySelectorAll('#extras button');
+  const showEx = () => exBtns.forEach(b => b.setAttribute('aria-pressed', ex[+b.dataset.x] === 1));
+  exBtns.forEach(b => b.onclick = () => { const i = +b.dataset.x; ex[i] = 1-ex[i]; showEx(); });
+  $('resetAll').addEventListener('click', () => { ex.fill(0); showEx(); });
+
+  // ---- the walker: walks out, stops to look at the poles, turns, walks back ----
+  // stride: each foot swings ±0.4, so the body covers 0.8 per half step and the phase advances π per 0.8
+  const WALK = {xa:-31, xb:-18, z:24.4, v:0.75, idle:7, turn:1.6};
+  const wk = {seg:'walk', t:1, dir:1, x:-24.5, h:0, h0:0, ph:0, wa:1, raise:0};
+  const clamp01 = x => Math.max(0, Math.min(1, x));
+  const stepWalker = dt => {
+    wk.t += dt;
+    if(wk.seg === 'walk'){
+      const target = wk.dir > 0 ? WALK.xb : WALK.xa, left = (target-wk.x)*wk.dir;
+      wk.wa = Math.max(0.12, Math.min(1, wk.t/0.8, left/0.6));
+      const dx = Math.min(left, WALK.v*wk.wa*dt);
+      wk.x += wk.dir*dx; wk.ph += dx*Math.PI/0.8; wk.raise = 0;
+      if(left-dx <= 0.005){ wk.x = target; wk.seg = 'idle'; wk.t = 0; }
+    } else if(wk.seg === 'idle'){
+      wk.wa = Math.max(0, wk.wa-dt*3);
+      wk.raise = ease(clamp01((wk.t-0.8)/1.0))*ease(clamp01((WALK.idle-0.4-wk.t)/1.0));
+      if(wk.t >= WALK.idle){ wk.seg = 'turn'; wk.t = 0; wk.h0 = wk.h; wk.raise = 0; }
+    } else {
+      wk.h = wk.h0 + Math.PI*ease(clamp01(wk.t/WALK.turn));
+      if(wk.t >= WALK.turn){ wk.h = (wk.h0+Math.PI)%(2*Math.PI); wk.dir = -wk.dir; wk.seg = 'walk'; wk.t = 0; }
+    }
+  };
+
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if(still){ wk.seg = 'still'; wk.wa = 0; }
+  if(still) mode = 'manual';
   if(location.hash === '#wallpaper') chrome.forEach(e => e.classList.add('hide'));
   showPlay(mode === 'auto');
 
@@ -803,6 +1013,7 @@ if(ok){
   const t0 = performance.now(); let last = t0, statT = 0;
   const frame = now => {
     const dt = Math.min(100, now-last); last = now; adapt(dt, now);
+    if(wk.seg !== 'still') stepWalker(dt/1000);
     if(mode === 'auto'){ autoT += dt/1000; mix = autoMix(autoT); }
     else if(mode === 'tween'){ const k = Math.min(1, (now-tw.t0)/tw.d); mix = tw.a+(tw.b-tw.a)*ease(k); if(k >= 1) mode = 'manual'; }
     if(!dragging) sl.value = mix;
@@ -833,6 +1044,8 @@ if(ok){
     gl.uniform4f(u.G, val('ph'), val('ra')/2, val('sp'), val('np'));
     gl.uniform2f(u.LA, val('sb')*Math.PI/180, val('se')*Math.PI/180);
     gl.uniform1f(u.B, B); gl.uniform1f(u.V, view); gl.uniform1f(u.SH, val('slice'));
+    gl.uniform4f(u.WS, wk.x, WALK.z, wk.h, wk.ph); gl.uniform2f(u.WA, wk.wa, wk.raise);
+    gl.uniform4f(u.EX, ex[0], ex[1], ex[2], ex[3]);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
     if(now-statT > 500){
