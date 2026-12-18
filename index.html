@@ -1,0 +1,826 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Over the Horizon shader</title>
+<meta name="claude:search" content="A live, fully procedural raymarched scene of twin rows of radar receiver poles stretching to the horizon, morphing from a red-earth outback sunset with heat shimmer and a buzzing fly to a snowy arctic night with aurora, moon and falling snow. A captioned build mode assembles the scene from its formulas step by step, x-ray views show ray effort, surface normals and a distance-field slice, and sliders change the poles, the sun and the camera live. Built as a single fragment shader in the style of signed-distance-field demoscene and Shadertoy art; no images are used.">
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:#0b1030;color:#f6efe4;overflow:hidden;font:15px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:manipulation}
+button,input{font:inherit;color:inherit}
+.glass{background:rgba(8,10,28,.6);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);box-shadow:0 6px 30px rgba(0,0,0,.35)}
+.hide{opacity:0!important;pointer-events:none!important}
+[hidden]{display:none!important}
+button:focus-visible,input:focus-visible{outline:2px solid #ffc46b;outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+.top{position:fixed;top:max(14px,env(safe-area-inset-top));left:max(16px,env(safe-area-inset-left));text-shadow:0 1px 8px rgba(0,0,0,.55);transition:opacity .4s;pointer-events:none;max-width:45%}
+.top b{display:block;font-size:18px;font-weight:600}
+.top span{font-size:13px;opacity:.8}
+.tr{position:fixed;top:max(12px,env(safe-area-inset-top));right:max(12px,env(safe-area-inset-right));display:flex;gap:8px;transition:opacity .4s}
+.pill{min-height:44px;padding:0 16px;border:0;border-radius:999px;font-weight:600;cursor:pointer}
+.pill:hover{background:rgba(40,44,80,.75)}
+.pill[aria-pressed=true],.pill[aria-expanded=true]{background:#ffc46b;color:#1b1430}
+</style>
+<canvas id="c" role="img" aria-label="Procedural painting of twin rows of radar poles that shifts between an outback sunset and an arctic night"></canvas>
+<div class="top" id="top"><b>Over the Horizon</b><span>Pure maths: no images. Tap to hide the controls.</span></div>
+<div class="tr" id="tr"><button class="pill glass" id="buildBtn">Build it</button><button class="pill glass" id="panelBtn" aria-expanded="false" aria-controls="panel">Controls</button></div>
+
+<style>
+.cap{position:fixed;left:50%;top:max(72px,calc(env(safe-area-inset-top) + 64px));transform:translateX(-50%);width:min(560px,calc(100% - 24px));padding:14px 18px 16px;border-radius:18px;transition:opacity .5s}
+.cap h2{margin:0 0 6px;font-size:20px;line-height:1.2;font-weight:650}
+.cap code{display:block;margin:0 0 8px;padding:8px 10px;border-radius:10px;background:rgba(255,196,107,.12);color:#ffd896;font:15px/1.35 ui-monospace,"SF Mono",Menlo,Consolas,monospace;overflow-wrap:anywhere}
+.cap p{margin:0;font-size:15px;opacity:.9}
+.cap .row{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px 12px;margin-top:10px}
+.cap .btns{display:flex;gap:6px;flex-wrap:wrap}
+.cap button:disabled{opacity:.35;cursor:default}
+.cap svg{width:18px;height:18px;display:block;margin:auto}
+.cap .row span{font-size:13px;opacity:.7}
+.cap button{min-height:44px;min-width:44px;padding:0 12px;border:1px solid rgba(255,255,255,.25);border-radius:999px;background:transparent;cursor:pointer}
+</style>
+<div class="cap glass hide" id="cap" aria-live="polite">
+  <h2 id="capT"></h2><code id="capF"></code><p id="capD"></p>
+  <div class="row"><span id="capN"></span><div class="btns">
+    <button id="capPrev">Previous</button><button id="capAuto" aria-label="Pause"></button><button id="capNext">Next</button><button id="capSkip">Skip to end</button>
+  </div></div>
+</div>
+
+<style>
+.panel{position:fixed;right:max(12px,env(safe-area-inset-right));top:max(66px,calc(env(safe-area-inset-top) + 58px));width:min(340px,calc(100% - 24px));max-height:calc(100% - 150px);overflow:auto;padding:6px 16px 14px;border-radius:18px;transition:opacity .3s}
+.panel h3{margin:14px 0 4px;font-size:14px;font-weight:650;color:#ffd896}
+.seg{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.seg button{min-height:40px;border:1px solid rgba(255,255,255,.2);border-radius:10px;background:transparent;cursor:pointer;font-size:14px}
+.seg button[aria-pressed=true]{background:#ffc46b;color:#1b1430;border-color:#ffc46b;font-weight:600}
+.sl{display:grid;grid-template-columns:1fr auto;align-items:center;column-gap:8px;margin:2px 0}
+.sl label{font-size:14px}
+.sl output{font-size:13px;opacity:.75;font-variant-numeric:tabular-nums}
+.sl input{grid-column:1/-1;width:100%;height:32px;accent-color:#ffc46b;cursor:pointer}
+.panel .act{display:flex;gap:6px;flex-wrap:wrap;margin-top:4px}
+.panel .act button{min-height:40px;padding:0 12px;border:1px solid rgba(255,255,255,.2);border-radius:10px;background:transparent;cursor:pointer;font-size:14px}
+.note{font-size:13px;opacity:.75;margin:4px 0 0}
+#stats{font-size:13px;opacity:.75;margin:12px 0 0;font-variant-numeric:tabular-nums}
+</style>
+<div class="panel glass hide" id="panel" role="region" aria-label="Controls">
+  <h3>X-ray view</h3>
+  <div class="seg" id="views">
+    <button data-v="0" aria-pressed="true">Picture</button>
+    <button data-v="1" aria-pressed="false">Ray effort</button>
+    <button data-v="2" aria-pressed="false">Surface directions</button>
+    <button data-v="3" aria-pressed="false">Distance slice</button>
+  </div>
+  <p class="note" id="viewNote">The finished picture.</p>
+  <div class="sl" id="sliceRow" hidden><label for="slice">Slice height</label><output id="sliceO"></output><input id="slice" type="range" min="0.2" max="12" step="0.05" value="2.8"></div>
+
+  <h3>Build</h3>
+  <div class="sl"><label for="bstage">Stage</label><output id="bstageO"></output><input id="bstage" type="range" min="0" max="8" step="0.01" value="8"></div>
+
+  <h3>World</h3>
+  <div class="sl"><label for="ph">Pole height</label><output id="phO"></output><input id="ph" type="range" min="6" max="18" step="0.1" value="10"></div>
+  <div class="sl"><label for="ra">Gap between the two rows</label><output id="raO"></output><input id="ra" type="range" min="1" max="8" step="0.05" value="5.34"></div>
+  <div class="sl"><label for="sp">Spacing along a row</label><output id="spO"></output><input id="sp" type="range" min="1.2" max="10" step="0.05" value="3.1"></div>
+  <div class="sl"><label for="np">Poles per row</label><output id="npO"></output><input id="np" type="range" min="1" max="250" step="1" value="70"></div>
+
+  <h3>Light</h3>
+  <div class="sl"><label for="sb">Sun and moon bearing</label><output id="sbO"></output><input id="sb" type="range" min="-120" max="120" step="0.5" value="0"></div>
+  <div class="sl"><label for="se">Sun and moon height</label><output id="seO"></output><input id="se" type="range" min="-3" max="45" step="0.25" value="0"></div>
+
+  <h3>Camera</h3>
+  <div class="sl"><label for="co">Orbit</label><output id="coO"></output><input id="co" type="range" min="-180" max="180" step="0.5" value="0"></div>
+  <div class="sl"><label for="ch">Height</label><output id="chO"></output><input id="ch" type="range" min="0.6" max="60" step="0.1" value="3.2"></div>
+  <div class="sl"><label for="cw">Walk down the rows</label><output id="cwO"></output><input id="cw" type="range" min="-30" max="200" step="0.5" value="0"></div>
+  <div class="act"><button id="resetAll">Reset everything</button></div>
+  <p id="stats"></p>
+</div>
+
+<style>
+.ui{position:fixed;left:50%;bottom:max(16px,env(safe-area-inset-bottom));transform:translateX(-50%);width:min(560px,calc(100% - 24px));display:flex;align-items:center;gap:6px;padding:6px 10px;border-radius:999px;transition:opacity .4s}
+.ui button{flex:none;min-width:44px;height:44px;border:0;border-radius:999px;background:transparent;font-weight:600;font-size:14px;padding:0 10px;cursor:pointer}
+.ui button:hover{background:rgba(255,255,255,.1)}
+.ui svg{width:20px;height:20px;display:block;margin:auto}
+#mix{flex:1;height:44px;accent-color:#ffc46b;cursor:pointer;background:transparent}
+.err{position:fixed;inset:auto 16px 50% 16px;padding:16px;border-radius:12px;background:#2a1020;text-align:center}
+@media(max-width:420px){.ui button.end{padding:0 6px;font-size:13px}.top span{display:none}}
+</style>
+<div class="ui glass" id="ui">
+  <button id="play" aria-label="Pause"></button>
+  <button class="end" id="toD">Outback</button>
+  <input id="mix" type="range" min="0" max="1" step="0.001" value="0" aria-label="Outback to arctic">
+  <button class="end" id="toA">Arctic</button>
+</div>
+<div class="err" id="err" hidden></div>
+
+<script id="fs" type="x-shader/x-fragment">
+precision highp float;
+uniform vec2 R;      // resolution
+uniform float T;     // seconds
+uniform float M;     // 0 = outback, 1 = arctic
+uniform float Z;     // lens zoom
+uniform vec2 YP;     // camera yaw, pitch
+uniform vec3 CO;     // camera position
+uniform vec4 G;      // pole height, half row gap, spacing along a row, poles per row
+uniform vec2 LA;     // extra light bearing and height (radians)
+uniform float B;     // build stage 0..8 (8 = finished)
+uniform float V;     // view: 0 picture, 1 ray effort, 2 normals, 3 distance slice
+uniform float SH;    // slice height
+#define SS smoothstep
+#define PH G.x
+#define RA G.y
+#define SP G.z
+#define NP G.w
+const vec3 WK = vec3(-24.5, 0.0, 24.4);   // the walker
+
+vec3 Ls, Lm, Lk, Kc, Amb; float Ws, Wm;
+// how far each build stage has come (0 = not yet, 1 = done)
+float kPl, kP1, kRep, kDet, kLit, kSky, kMat, kFin;
+float gSteps; bool gExact;
+
+// ---- noise ----
+float h12(vec2 p){ p = fract(p*vec2(233.34, 851.73)); p += dot(p, p+23.45); return fract(p.x*p.y); }
+float noise(vec2 p){
+  vec2 i = floor(p), f = fract(p), u = f*f*(3.0-2.0*f);
+  return mix(mix(h12(i), h12(i+vec2(1,0)), u.x), mix(h12(i+vec2(0,1)), h12(i+vec2(1,1)), u.x), u.y);
+}
+const mat2 RO = mat2(0.8, 0.6, -0.6, 0.8);
+float fbm(vec2 p){ float s=0.0, a=0.5; for(int i=0;i<5;i++){ s+=a*noise(p); p=RO*p*2.02; a*=0.5; } return s/0.97; }
+float fbm3(vec2 p){ float s=0.0, a=0.5; for(int i=0;i<3;i++){ s+=a*noise(p); p=RO*p*2.03; a*=0.5; } return s/0.875; }
+
+// ---- distance primitives ----
+float sdCyl(vec3 p, float r, float y0, float y1){
+  vec2 d = vec2(length(p.xz)-r, abs(p.y-0.5*(y0+y1))-0.5*(y1-y0));
+  return min(max(d.x,d.y),0.0) + length(max(d,0.0));
+}
+float sdBox(vec3 p, vec3 b){ vec3 d = abs(p)-b; return min(max(d.x,max(d.y,d.z)),0.0) + length(max(d,0.0)); }
+float sdCap(vec3 p, vec3 a, vec3 b, float r){ vec3 pa=p-a, ba=b-a; float h=clamp(dot(pa,ba)/dot(ba,ba),0.0,1.0); return length(pa-ba*h)-r; }
+vec2 U(vec2 a, vec2 b){ return a.x < b.x ? a : b; }
+
+// how many poles exist so far: the row fills in smoothly during the build
+float rowFill(){ return mix(1.0, NP, kRep*kRep); }
+float rowCount(){ return kRep <= 0.0 ? 1.0 : min(NP, floor(rowFill())+1.0); }
+
+// fold space: mirror x onto one row, then wrap z so every pole lands on the same local pole
+vec3 cellQ(vec3 p){
+  vec3 q = p;
+  q.x = kRep > 0.0 ? abs(q.x)-RA : q.x-RA;
+  float id = clamp(floor(q.z/SP+0.5), 0.0, rowCount()-1.0);
+  q.z -= id*SP; return q;
+}
+
+// ---- ground ----
+float snowAt(vec2 xz){
+  float n = noise(xz*0.09)*0.65 + noise(xz*0.37+7.3)*0.35;
+  return SS(n-0.1, n+0.1, M*1.35-0.18)*kMat;
+}
+float groundY(vec2 xz, float s){
+  vec3 q = cellQ(vec3(xz.x, 0.0, xz.y));
+  float d = noise(xz*vec2(0.11,0.23))*0.8 + noise(xz*vec2(0.43,0.9))*0.2;
+  return s*(0.10 + 0.3*d + 0.5*exp(-dot(q.xz,q.xz)*1.8)) + 0.04*noise(xz*0.6)*kMat;
+}
+
+// ---- receiver pole: rod, flanged insulator, junction box, cable ----
+vec2 poleLocal(vec3 q, float topH){
+  float top = q.y - topH;              // during the build each pole rises out of the ground
+  float hid = (1.0-kDet)*0.6;          // details inflate into place
+  vec2 r = vec2(max(min(sdCyl(q, 0.11, -0.5, 3.2), sdCyl(q, 0.085, 3.2, PH)), top), 1.0);
+  r = U(r, vec2(max(sdCyl(q, 0.16, 3.27, 3.87)-0.012+hid, top), 2.0));
+  r = U(r, vec2(max(sdCyl(q, 0.235, 3.15, 3.27)-0.012+hid, top), 3.0));
+  r = U(r, vec2(max(sdCyl(q, 0.235, 3.87, 3.99)-0.012+hid, top), 3.0));
+  r = U(r, vec2(sdCyl(q, 0.30, -0.5, 0.06)-0.01+hid, 3.0));
+  r = U(r, vec2(max(sdBox(q-vec3(0.27,2.78,0.0), vec3(0.06,0.19,0.1))-0.012+hid, top), 4.0));
+  r = U(r, vec2(max(sdCap(q, vec3(0.28,2.58,0.0), vec3(0.36,2.05,0.0), 0.022)+hid, top), 5.0));
+  r = U(r, vec2(max(sdCap(q, vec3(0.36,2.05,0.0), vec3(0.11,1.82,0.0), 0.022)+hid, top), 5.0));
+  return r;
+}
+vec2 poles(vec3 p){
+  if(kP1 <= 0.0) return vec2(1e3, 1.0);
+  vec3 q = p; q.x = kRep > 0.0 ? abs(q.x)-RA : q.x-RA;
+  float id = clamp(floor(q.z/SP+0.5), 0.0, rowCount()-1.0);
+  vec3 q0 = vec3(q.x, q.y, q.z-id*SP);
+  if(kRep <= 0.0 || kRep >= 1.0){
+    float bd = max(length(q0.xz)-0.45, p.y-PH-0.3);
+    if(bd > 0.25 && !gExact) return vec2(bd, 1.0);
+    return poleLocal(q0, PH*kP1);
+  }
+  // rows filling in: poles grow in turn, so check this cell and the one before it
+  float nf = rowFill(), side = p.x < 0.0 ? SS(0.0,0.25,kRep) : 1.0;
+  vec2 r = poleLocal(q0, PH*clamp(nf-id,0.0,1.0)*side);
+  if(id > 0.0) r = U(r, poleLocal(vec3(q.x, q.y, q.z-(id-1.0)*SP), PH*clamp(nf-id+1.0,0.0,1.0)*side));
+  return r;
+}
+
+// ---- the lone walker ----
+vec2 walker(vec3 p){
+  if(kFin <= 0.0) return vec2(1e3, 9.0);
+  vec3 w = p-WK;
+  float b = length(w-vec3(0.0,1.7,0.0))-2.2;
+  if(b > 0.5 && !gExact) return vec2(b, 9.0);
+  float m = M, lr = 0.15+0.03*m;
+  vec2 r = vec2(sdCap(w, vec3(0.05,1.6,0.14), vec3(0.42,0.12,0.16), lr), 7.0);
+  r = U(r, vec2(sdCap(w, vec3(-0.05,1.6,-0.14), vec3(-0.38,0.12,-0.16), lr), 7.0));
+  r = U(r, vec2(sdCap(w, vec3(0.40,0.09,0.16), vec3(0.62,0.08,0.16), 0.1), 7.0));
+  r = U(r, vec2(sdCap(w, vec3(-0.40,0.09,-0.16), vec3(-0.18,0.08,-0.16), 0.1), 7.0));
+  r = U(r, vec2(sdCap(w, vec3(0.0,1.72,0.0), vec3(0.03,2.55,0.0), 0.34+0.12*m), 6.0));
+  float aw = 0.36+0.08*m, ar = 0.11+0.04*m;
+  r = U(r, vec2(sdCap(w, vec3(0.0,2.55,aw), vec3(0.32,1.85,aw+0.06), ar), 6.0));
+  r = U(r, vec2(sdCap(w, vec3(0.0,2.55,-aw), vec3(-0.3,1.9,-aw-0.06), ar), 6.0));
+  r = U(r, vec2(length(w-vec3(0.05,3.05,0.0))-(0.24+0.1*m), 8.0));
+  r = U(r, vec2(sdCyl(w-vec3(0.05,3.22,0.0), 0.42, -0.02, 0.02)+SS(0.3,0.6,m)*2.0, 7.0));
+  r.x += (1.0-kFin)*1.2;
+  return r;
+}
+
+vec2 scene(vec3 p){ return U(poles(p), walker(p)); }
+
+vec3 nrm(vec3 p){
+  const vec2 e = vec2(1.0,-1.0)*0.0015;
+  return normalize(e.xyy*scene(p+e.xyy).x + e.yyx*scene(p+e.yyx).x + e.yxy*scene(p+e.yxy).x + e.xxx*scene(p+e.xxx).x);
+}
+
+float shadow(vec3 ro, vec3 rd){
+  if(max(Kc.x, Kc.z) < 0.01) return 1.0;
+  float res = 1.0, t = 0.05;
+  for(int i=0;i<56;i++){
+    float h = scene(ro+rd*t).x;
+    res = min(res, 10.0*h/t);
+    t += clamp(h, 0.04, 4.0);
+    if(res < 0.002 || t > 160.0) break;
+  }
+  return clamp(res, 0.0, 1.0);
+}
+
+// ---- sky ----
+vec3 plainSky(vec3 rd){ return mix(vec3(0.20,0.21,0.25), vec3(0.04,0.045,0.065), SS(-0.05,0.6,rd.y)); }
+vec3 skyBase(vec3 rd){
+  float y = max(rd.y, 0.0);
+  vec3 d = mix(vec3(1.0,0.55,0.22), vec3(0.95,0.30,0.20), SS(0.0,0.07,y));
+  d = mix(d, vec3(0.38,0.15,0.40), SS(0.05,0.22,y));
+  d = mix(d, vec3(0.035,0.04,0.20), SS(0.18,0.65,y));
+  vec3 a = mix(vec3(0.45,0.42,0.75), vec3(0.75,0.40,0.62), SS(0.0,0.05,y));
+  a = mix(a, vec3(0.18,0.22,0.58), SS(0.04,0.16,y));
+  a = mix(a, vec3(0.012,0.035,0.11), SS(0.14,0.5,y));
+  a = mix(a, vec3(0.004,0.012,0.05), SS(0.5,1.0,y));
+  vec3 c = mix(d, a, M);
+  float sd = max(dot(rd,Ls), 0.0);
+  c += Ws*(vec3(1.2,0.55,0.18)*pow(sd,6.0)*0.9 + vec3(1.0,0.7,0.35)*pow(sd,48.0)*1.5);
+  float md = max(dot(rd,Lm), 0.0);
+  c += Wm*(vec3(0.55,0.5,0.75)*pow(md,12.0)*0.5 + vec3(0.8,0.75,0.85)*pow(md,200.0)*0.8);
+  return c;
+}
+vec3 skyB(vec3 rd){ return mix(plainSky(rd), skyBase(rd), kSky); }
+
+vec3 clouds(vec3 rd, vec3 c){
+  float k = 1.0-SS(0.2,0.75,M);
+  if(rd.y < 0.0 || k < 0.01) return c;
+  vec2 uv = rd.xz/(rd.y+0.06)*0.35 + vec2(T*0.004, 0.0) + vec2(3.1,7.4);
+  float n = fbm(uv*1.3);
+  float cov = SS(0.5,0.78,n)*SS(0.0,0.1,rd.y)*k;
+  if(cov < 0.001) return c;
+  float n2 = fbm(uv*1.3 + normalize(Ls.xz)*0.08);
+  float lit = clamp(0.5+(n-n2)*4.0, 0.0, 1.0);
+  float sd = max(dot(rd,Ls), 0.0);
+  vec3 dark = mix(vec3(0.2,0.08,0.22), vec3(0.06,0.05,0.16), SS(0.05,0.4,rd.y));
+  vec3 lite = mix(vec3(1.3,0.5,0.28), vec3(0.9,0.38,0.5), SS(0.03,0.35,rd.y))*(0.6+0.8*pow(sd,4.0));
+  return mix(c, mix(dark, lite, lit*(Ws*0.8+0.2)), cov*0.92);
+}
+
+float stars(vec3 rd){
+  vec2 sp = vec2(atan(rd.x,rd.z), rd.y)*140.0;
+  vec2 c = floor(sp), f = fract(sp)-0.5;
+  float h = h12(c);
+  if(h < 0.965) return 0.0;
+  vec2 o = vec2(h12(c+1.7), h12(c+4.3))-0.5;
+  float tw = 0.7+0.3*sin(T*(1.0+h*3.0)+h*40.0);
+  return SS(0.18,0.0,length(f-o*0.6))*tw*(h-0.965)*28.0;
+}
+
+vec3 aurora(vec3 rd){
+  float a = atan(rd.x, rd.z), e = rd.y;
+  vec3 acc = vec3(0.0);
+  for(int k=0;k<3;k++){
+    float fk = float(k);
+    float base = 0.30+fk*0.13 + 0.07*sin(a*2.1+fk*2.3+T*0.04) + 0.035*sin(a*5.3-fk*1.7-T*0.06)
+               + 0.03*(noise(vec2(a*2.5+fk*9.0, T*0.03))-0.5);
+    float up = e-base;
+    float ray = 0.45 + 0.75*noise(vec2(a*34.0+fk*17.0+up*6.0, T*0.12+fk)) + 0.35*noise(vec2(a*95.0+fk*5.0, T*0.25));
+    float body = up > 0.0 ? exp(-up*7.0/ray)*SS(0.0,0.012,up) : exp(up*120.0)*0.25;
+    float str = (k==0 ? 1.0 : (k==1 ? 0.6 : 0.35)) * pow(0.5+0.5*sin(a*1.6+fk*2.4+0.6), 1.5);
+    vec3 col = mix(vec3(0.35,1.6,0.75), vec3(0.15,0.55,1.1), SS(0.0,0.14,up));
+    col = mix(col, vec3(0.55,0.2,0.95), SS(0.12,0.32,up));
+    acc += col*body*ray*str;
+  }
+  return acc*SS(0.0,0.08,e)*0.8;
+}
+
+vec3 discs(vec3 rd, vec3 c){
+  c = mix(c, vec3(4.0,2.6,1.4), Ws*SS(0.99955,0.99975,dot(rd,Ls)));
+  float disc = SS(0.99955,0.99972,dot(rd,Lm));
+  if(disc > 0.0){
+    vec3 lp = rd-Lm;
+    float cr = noise(lp.xy*180.0)*0.6 + noise(lp.xy*400.0)*0.4;
+    c = mix(c, vec3(1.6,1.55,1.45)*(0.8+0.25*cr), disc*Wm);
+  }
+  return c;
+}
+
+vec3 hills(vec3 rd, vec3 c){
+  float a = atan(rd.x, rd.z), m = SS(0.2,0.8,M);
+  float hd = 0.008 + 0.006*noise(vec2(a*70.0,1.3)) + 0.003*noise(vec2(a*240.0,5.1));
+  float ha = 0.018 + 0.035*noise(vec2(a*4.0,2.0)) + 0.012*noise(vec2(a*13.0,4.0)) + 0.004*noise(vec2(a*60.0,1.0));
+  if(rd.y > mix(hd, ha, m)) return c;
+  float sn = noise(vec2(a*9.0+rd.y*40.0, 3.0));
+  vec3 hc = mix(vec3(0.12,0.05,0.12), mix(vec3(0.20,0.22,0.48), vec3(0.55,0.5,0.72), SS(0.35,0.7,sn)), m);
+  return mix(hc, c, 0.3);
+}
+
+vec3 sky(vec3 rd){
+  if(kSky <= 0.0) return plainSky(rd);
+  vec3 c = skyBase(rd);
+  c += stars(rd)*SS(0.35,0.9,M)*vec3(0.9,0.95,1.0)*SS(0.02,0.2,rd.y);
+  c = discs(rd, c);
+  c += aurora(rd)*SS(0.45,0.95,M);
+  c = clouds(rd, c);
+  c = hills(rd, c);
+  return mix(plainSky(rd), c, kSky);
+}
+
+vec3 fog(vec3 c, vec3 rd, float t){
+  return mix(c, skyB(normalize(vec3(rd.x,0.0,rd.z))), (1.0-exp(-t*0.0035))*kMat);
+}
+
+// ---- shading ----
+const vec3 CLAY = vec3(0.3, 0.8, -0.45);   // studio light used before the sun is switched on
+
+vec3 groundNormal(vec2 xz, float s, float e){
+  return normalize(vec3(groundY(xz-vec2(e,0.0),s)-groundY(xz+vec2(e,0.0),s), 2.0*e,
+                        groundY(xz-vec2(0.0,e),s)-groundY(xz+vec2(0.0,e),s)));
+}
+
+vec3 groundCol(vec3 p, vec3 rd, float t){
+  float s = snowAt(p.xz);
+  float h0 = groundY(p.xz, s);
+  vec3 n = groundNormal(p.xz, s, 0.03+t*0.004);
+  if(kMat > 0.0){
+    vec2 dq = p.xz*vec2(1.2,3.5);
+    float b0 = fbm3(dq), bx = fbm3(dq+vec2(0.05,0.0)), bz = fbm3(dq+vec2(0.0,0.05));
+    n = normalize(n + vec3(b0-bx, 0.0, b0-bz)*20.0*mix(0.06,0.12,s)/(1.0+t*0.05)*kMat);
+  }
+  float n1 = fbm(p.xz*0.25), n2 = noise(p.xz*3.1);
+  vec3 dirt = mix(vec3(0.30,0.05,0.014), vec3(0.61,0.16,0.04), n1)*(0.85+0.3*n2);
+  float tuft = SS(0.74,0.84, noise(p.xz*0.9+3.0))*SS(0.4,0.6, noise(p.xz*7.0));
+  dirt = mix(dirt, vec3(0.38,0.36,0.08), tuft*0.8);
+  vec3 alb = mix(dirt, vec3(0.80,0.86,1.0)*(0.92+0.08*n2), s);
+  alb *= 1.0-0.25*s*(1.0-s)*4.0;
+  alb = mix(vec3(0.42), alb, kMat);
+
+  vec3 col = alb*(0.3+0.7*clamp(dot(n, normalize(CLAY)), 0.0, 1.0));
+  if(kLit > 0.0){
+    vec3 q = cellQ(vec3(p.x,0.0,p.z));
+    float ao = 1.0-0.5*exp(-dot(q.xz,q.xz)*5.0)*(1.0-s*0.6)*step(0.0,kP1);
+    vec2 wk = p.xz-WK.xz; ao *= 1.0-0.35*exp(-dot(wk,wk)*1.5)*kFin;
+    float sh = shadow(vec3(p.x,h0+0.03,p.z), Lk);
+    float dif = clamp(dot(n, normalize(Lk+vec3(0.0,0.45,0.0))), 0.0, 1.0);
+    vec3 lit = alb*(Kc*dif*sh + Amb*(0.6+0.4*n.y)*ao);
+    vec3 hv = normalize(Lk-rd);
+    lit += s*Kc*pow(clamp(dot(n,hv),0.0,1.0), 40.0)*0.25*sh;
+    lit += s*step(0.996, h12(floor(p.xz*55.0)))*Kc*2.0*sh*SS(30.0,5.0,t);
+    lit += (1.0-s)*Kc*pow(clamp(dot(reflect(rd,n),Lk),0.0,1.0), 6.0)*0.15*sh*kMat;
+    col = mix(col, lit, kLit);
+  }
+  // graph-paper grid while the world is still bare
+  vec2 gp = abs(fract(p.xz)-0.5);
+  float gl = SS(0.47, 0.5, max(gp.x, gp.y))*exp(-t*0.03);
+  return mix(col, vec3(0.55,0.62,0.75), gl*0.6*(1.0-kMat));
+}
+
+vec3 objCol(vec3 p, vec3 rd, float mat){
+  vec3 n = nrm(p);
+  vec3 alb; float grey = 0.45, spw = 0.2, shin = 16.0, met = 0.0;
+  vec3 parka = mix(vec3(0.02,0.02,0.04), vec3(0.55,0.04,0.025), SS(0.3,0.8,M));
+  if(mat < 1.5){ alb = mix(vec3(0.42,0.43,0.48), vec3(0.6,0.66,0.78), 0.35*SS(0.5,1.0,M)); spw = 1.0; shin = 50.0; met = 0.6; }
+  else if(mat < 2.5){ alb = vec3(0.82,0.8,0.76); grey = 0.8; spw = 0.6; shin = 80.0; }
+  else if(mat < 3.5){ alb = vec3(0.06,0.06,0.08); grey = 0.15; spw = 0.4; shin = 30.0; met = 0.3; }
+  else if(mat < 4.5){ alb = vec3(0.22,0.22,0.26); grey = 0.3; spw = 0.3; }
+  else if(mat < 5.5){ alb = vec3(0.015); grey = 0.08; }
+  else if(mat < 6.5){ alb = parka; spw = 0.1; }
+  else if(mat < 7.5){ alb = vec3(0.012,0.012,0.02); grey = 0.2; }
+  else { alb = mix(vec3(0.02,0.015,0.02), parka, SS(0.4,0.7,M)); }
+  float cap = SS(0.55,0.85,n.y)*SS(0.45,0.9,M)*kMat;
+  alb = mix(alb, vec3(0.85,0.9,1.0), cap); met *= (1.0-cap)*kMat;
+  alb = mix(vec3(grey), alb, kMat);
+
+  vec3 col = alb*(0.3+0.7*clamp(dot(n, normalize(CLAY)), 0.0, 1.0));
+  if(kLit > 0.0){
+    float sh = shadow(p+n*0.02, Lk);
+    float dif = clamp(dot(n,Lk), 0.0, 1.0);
+    float occ = clamp(0.45+0.55*p.y/1.6, 0.0, 1.0);
+    vec3 bounce = mix(vec3(0.5,0.2,0.08), vec3(0.4,0.45,0.6), M)*0.15*clamp(0.5-0.5*n.y, 0.0, 1.0);
+    vec3 lit = alb*(Kc*dif*sh + Amb*(0.55+0.45*n.y)*occ + Kc*bounce)*(1.0-met*0.5);
+    lit += spw*Kc*pow(clamp(dot(n,normalize(Lk-rd)),0.0,1.0), shin)*sh*dif;
+    float fr = pow(1.0-clamp(dot(n,-rd),0.0,1.0), 4.0);
+    lit += skyB(reflect(rd,n))*(met*0.6+0.05+fr*0.5)*(1.0-cap)*occ*kMat;
+    col = mix(col, lit, kLit);
+  }
+  return col;
+}
+
+// ---- marching ----
+float groundT(vec3 ro, vec3 rd){
+  if(rd.y >= -0.0005) return 1e9;
+  float t = (ro.y-0.25)/(-rd.y);
+  for(int i=0;i<8;i++){
+    vec3 p = ro+rd*t;
+    t = mix(t, (ro.y-groundY(p.xz, snowAt(p.xz)))/(-rd.y), 0.6);
+  }
+  return max(t, 0.0);
+}
+
+vec4 march(vec3 ro, vec3 rd, float tmax, float px){
+  float t = 0.05, best = 1e9, tb = 0.0, mat = -1.0;
+  gSteps = 0.0;
+  for(int i=0;i<160;i++){
+    gSteps += 1.0;
+    vec3 p = ro+rd*t;
+    vec2 h = scene(p);
+    if(h.x < 0.0006*t+0.0004){ mat = h.y; break; }
+    float r = h.x/(px*t);
+    if(r < best){ best = r; tb = t; }
+    t += h.x*0.9;
+    if(t > tmax) break;
+    if(p.y > PH+0.6 && rd.y > 0.0) break;
+  }
+  return vec4(mat < 0.0 ? 1e9 : t, mat, best, tb);
+}
+
+float snowfall(vec2 uv){
+  float a = 0.0;
+  for(int i=0;i<3;i++){
+    float fi = float(i), sc = 6.0+fi*5.0;
+    vec2 q = uv*sc + vec2(sin(T*0.3+fi)*0.4 + T*0.15, T*(1.2-fi*0.25));
+    vec2 c = floor(q), f = fract(q)-0.5;
+    float h = h12(c+fi*17.0);
+    vec2 o = vec2(h12(c+3.1), h12(c+7.7))-0.5;
+    float r = 0.04+0.05*h12(c+11.0);
+    a += SS(r, r*0.3, length(f-o*0.7))*step(0.55,h)*(0.6-fi*0.12);
+  }
+  return a;
+}
+
+// a bush fly: one dark speck buzzing in loops in front of the camera
+float flies(vec2 uv, float asp){
+  float a = 0.0;
+  for(int i=0;i<1;i++){
+    float fi = float(i), sz = 1.0;
+    vec2 home = vec2((h12(vec2(fi,1.0))-0.5)*1.6*asp, -0.45+0.7*h12(vec2(fi,2.0)));
+    float t = T*(1.2+0.35*fi) + fi*10.0;
+    vec2 pos = home + vec2(0.20*sin(t*1.1)+0.07*sin(t*3.7+fi), 0.11*sin(t*1.7+1.0)+0.05*sin(t*5.3))
+             + 0.012*(vec2(noise(vec2(T*14.0,fi*7.0)), noise(vec2(fi*7.0,T*14.0)))-0.5);
+    vec2 d = (uv-pos)/sz;
+    float body = SS(0.0042, 0.0022, length(d*vec2(1.0,1.35)));
+    float wing = SS(0.0085, 0.0, length(d-vec2(0.0,0.004)))*0.3;
+    a = max(a, max(body, wing));
+  }
+  return a;
+}
+
+vec3 heat(float x){
+  x = clamp(x, 0.0, 1.0);
+  vec3 c = mix(vec3(0.03,0.03,0.12), vec3(0.35,0.08,0.55), SS(0.0,0.3,x));
+  c = mix(c, vec3(0.95,0.35,0.15), SS(0.25,0.6,x));
+  return mix(c, vec3(1.0,0.95,0.6), SS(0.6,1.0,x));
+}
+
+void main(){
+  vec2 uv = (2.0*gl_FragCoord.xy-R)/R.y;
+  kPl = SS(0.0,1.0,B);   kP1 = clamp(B-1.0,0.0,1.0); kRep = clamp(B-2.0,0.0,1.0); kDet = clamp(B-3.0,0.0,1.0);
+  kLit = clamp(B-4.0,0.0,1.0); kSky = clamp(B-5.0,0.0,1.0); kMat = clamp(B-6.0,0.0,1.0); kFin = clamp(B-7.0,0.0,1.0);
+  gExact = false;
+
+  // light: the sun sets as the moon rises, along the same bearing
+  float es = mix(0.022, -0.10, SS(0.0,0.6,M)) + LA.y;
+  float em = mix(-0.08, 0.19, SS(0.3,1.0,M)) + LA.y;
+  float az = -0.433 + LA.x;
+  Ls = normalize(vec3(sin(az), es, cos(az)));
+  Lm = normalize(vec3(sin(az)*0.95+0.04, em, cos(az)));
+  Ws = SS(-0.05,0.02,es); Wm = SS(-0.03,0.08,em);
+  Kc = vec3(3.2,1.55,0.6)*Ws + vec3(0.78,0.94,1.36)*Wm;
+  Lk = normalize(Ls*(Ws+0.001) + Lm*Wm);
+  Amb = mix(vec3(0.30,0.18,0.32), vec3(0.08,0.14,0.30), SS(0.0,0.8,M)) + vec3(0.03,0.10,0.06)*SS(0.5,1.0,M);
+  Kc = mix(vec3(2.2)*max(clamp(Ws+Wm,0.0,1.0),0.35), Kc, kSky);   // neutral light until the sky arrives
+  Amb = mix(vec3(0.20,0.21,0.24), Amb, kSky);
+
+  // camera
+  vec3 ro = CO;
+  vec3 fw = normalize(vec3(-sin(YP.x)*cos(YP.y), sin(YP.y), cos(YP.x)*cos(YP.y)));
+  vec3 rt = normalize(cross(vec3(0.0,1.0,0.0), fw));
+  vec3 up = cross(fw, rt);
+  vec3 rd = normalize(uv.x*rt + uv.y*up + Z*fw);
+  vec3 rd0 = rd;
+  float px = 3.0/(R.y*Z);
+
+  // heat shimmer: the air just above the hot ground wobbles upward (poles are traced through still air)
+  float heatAmt = (1.0-SS(0.1,0.45,M))*kFin*step(V,0.5);
+  float hm = exp(-abs(rd.y+0.006)*55.0)*heatAmt;
+  if(hm > 0.01){
+    vec2 w = vec2(noise(vec2(uv.x*28.0, uv.y*240.0-T*7.0)), noise(vec2(uv.x*55.0+9.0, uv.y*180.0-T*5.0)))-0.5;
+    vec2 uw = uv + w*vec2(0.0018, 0.0065)*hm;
+    rd = normalize(uw.x*rt + uw.y*up + Z*fw);
+  }
+
+  float tg = groundT(ro, rd), tg0 = groundT(ro, rd0);
+  vec4 h = march(ro, rd0, min(tg0, 400.0), px);
+  float steps = gSteps;
+  vec3 col;
+
+  if(V > 0.5 && V < 1.5){
+    // ray effort: how many steps each pixel's ray needed
+    col = heat(steps/90.0);
+  } else if(V > 1.5 && V < 2.5){
+    // surface directions: x, y, z of the normal shown as red, green, blue
+    vec3 n = vec3(0.0); bool any = true;
+    if(h.x < 1e8) n = nrm(ro+rd0*h.x);
+    else if(tg0 < 1e8){ vec3 p = ro+rd0*tg0; n = groundNormal(p.xz, snowAt(p.xz), 0.03+tg0*0.004); }
+    else any = false;
+    col = any ? n*0.5+0.5 : vec3(0.06);
+  } else {
+    if(h.x < 1e8){
+      col = fog(objCol(ro+rd0*h.x, rd0, h.y), rd0, h.x);
+    } else {
+      if(tg < 1e8){
+        col = mix(sky(rd), fog(groundCol(ro+rd*tg, rd, tg), rd, tg), kPl);
+        float mir = SS(50.0,180.0,tg)*heatAmt*SS(0.45,0.75,noise(vec2((ro+rd*tg).x*0.03+T*0.05, 1.7)));
+        col = mix(col, skyBase(vec3(rd.x,-rd.y,rd.z)), mir*0.45);
+      } else col = sky(rd);
+      if(h.z < 1.0){   // soft edge for poles thinner than a pixel
+        vec3 p = ro+rd0*h.w;
+        col = mix(col, fog(objCol(p, rd0, scene(p).y), rd0, h.w), 1.0-clamp(h.z,0.0,1.0));
+      }
+    }
+    col += vec3(0.85,0.9,1.0)*snowfall(uv)*SS(0.55,1.0,M)*0.6*kMat;
+    col = mix(col, vec3(0.012,0.010,0.012), flies(uv, R.x/R.y)*(1.0-SS(0.05,0.35,M))*kFin);
+    col = 1.0-exp(-col*1.4);
+    col = pow(clamp(col,0.0,1.0), vec3(0.4545));
+    col *= 1.0-0.22*dot(uv*0.42, uv*0.42);
+
+    if(V > 2.5){
+      // distance slice: a flat cut through the world, coloured by distance to the nearest pole
+      float tp = (SH-ro.y)/rd0.y;
+      if(tp > 0.0 && tp < min(h.x, tg0)){
+        gExact = true;
+        float d = scene(ro+rd0*tp).x;
+        vec3 dc = d > 0.0 ? vec3(0.96,0.62,0.30) : vec3(0.55,0.82,1.0);
+        dc *= 1.0-exp(-7.0*abs(d));
+        dc *= 0.78+0.22*cos(d*42.0);
+        dc = mix(dc, vec3(1.0), 1.0-SS(0.0,0.035,abs(d)));
+        col = mix(col, dc, 0.9*exp(-tp*0.004));
+      }
+    }
+  }
+  col += (h12(gl_FragCoord.xy+fract(T)*97.0)-0.5)/128.0;
+  gl_FragColor = vec4(col, 1.0);
+}
+</script>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const cv = $('c'), errBox = $('err');
+const fail = m => { errBox.textContent = m; errBox.hidden = false; window.__err = m; };
+const gl = cv.getContext('webgl', {antialias:false, alpha:false, depth:false, stencil:false, powerPreference:'high-performance'});
+let ok = !!gl, prog, u = {};
+if(!ok) fail('This needs WebGL, which is turned off or unavailable in this browser.');
+if(ok){
+  const sh = (type, src) => {
+    const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+    if(!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    return s;
+  };
+  try{
+    prog = gl.createProgram();
+    gl.attachShader(prog, sh(gl.VERTEX_SHADER, 'attribute vec2 a;void main(){gl_Position=vec4(a,0.0,1.0);}'));
+    gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, $('fs').textContent));
+    gl.bindAttribLocation(prog, 0, 'a');
+    gl.linkProgram(prog);
+    if(!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+  }catch(e){ ok = false; fail('The shader could not start on this device. ' + e.message); }
+}
+
+if(ok){
+  gl.useProgram(prog);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 3,-1, -1,3]), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  ['R','T','M','Z','YP','CO','G','LA','B','V','SH'].forEach(n => u[n] = gl.getUniformLocation(prog, n));
+  cv.addEventListener('webglcontextlost', e => { e.preventDefault(); fail('The graphics card reset. Reload the page to restart.'); });
+
+  // ---- resolution adapts to keep the frame rate up ----
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  let scale = Math.min(dpr, 1.25)*0.7, lockUp = 0;
+  const resize = () => {
+    const w = innerWidth, h = innerHeight; let s = scale;
+    if(w*h*s*s > 2.4e6) s = Math.sqrt(2.4e6/(w*h));
+    const W = Math.max(2, Math.round(w*s)), H = Math.max(2, Math.round(h*s));
+    if(cv.width !== W || cv.height !== H){ cv.width = W; cv.height = H; }
+  };
+  addEventListener('resize', resize); resize();
+  let acc = 0, cnt = 0, fps = 60;
+  const adapt = (dt, now) => {
+    acc += dt; if(++cnt < 24) return;
+    const avg = acc/cnt; acc = 0; cnt = 0; fps = 1000/avg;
+    if(avg > 40 && scale > 0.3){ scale *= 0.82; lockUp = now+5000; resize(); }
+    else if(avg < 19 && scale < dpr && now > lockUp){ scale = Math.min(dpr, scale*1.1); resize(); }
+  };
+
+  // ---- outback <-> arctic ----
+  const sl = $('mix'), playB = $('play');
+  const PLAY = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 4l10 6-10 6z" fill="currentColor"/></svg>';
+  const PAUSE = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 4h3.5v12H5zM11.5 4H15v12h-3.5z" fill="currentColor"/></svg>';
+  const ease = x => x*x*(3-2*x);
+  const invEase = y => { let a = 0, b = 1; for(let i=0;i<20;i++){ const m = (a+b)/2; ease(m) < y ? a = m : b = m; } return (a+b)/2; };
+  const autoMix = t => { const c = t%18; return c<3 ? 0 : c<9 ? ease((c-3)/6) : c<12 ? 1 : 1-ease((c-12)/6); };
+  let mode = 'auto', mix = 0, autoT = 0, tw = null, dragging = false;
+  const showPlay = on => { playB.innerHTML = on ? PAUSE : PLAY; playB.setAttribute('aria-label', on ? 'Pause' : 'Play'); };
+  const setAuto = on => {
+    if(on){ autoT = mix < 0.5 ? 3+6*invEase(mix) : 12+6*invEase(1-mix); mode = 'auto'; }
+    else if(mode === 'auto') mode = 'manual';
+    showPlay(on);
+  };
+  const tweenTo = b => { tw = {a:mix, b, t0:performance.now(), d:Math.max(1500, 6000*Math.abs(b-mix))}; mode = 'tween'; showPlay(false); };
+  playB.onclick = () => setAuto(mode !== 'auto');
+  $('toD').onclick = () => tweenTo(0);
+  $('toA').onclick = () => tweenTo(1);
+  sl.addEventListener('pointerdown', () => dragging = true);
+  addEventListener('pointerup', () => dragging = false);
+  sl.addEventListener('input', () => { mode = 'manual'; mix = +sl.value; showPlay(false); });
+
+  const STAGES = [
+    {t:'An empty world', f:'for every pixel: fire a ray', d:'Each pixel sends a ray out into nothing and asks what it hits.'},
+    {t:'1 · The ground', f:'d = p.y', d:'Your distance to the ground is just your height. That one line is the whole desert floor.'},
+    {t:'2 · One pole', f:'d = length(p.xz) − r', d:'A pole is the distance to a vertical line, minus its radius. Each ray steps forward by that distance until it touches.'},
+    {t:'3 · One pole becomes 140', f:'p.x = |p.x| − a;   p.z −= s · round(p.z / s)', d:'Fold space, and the same pole repeats down both rows. There is still only one pole in the maths.'},
+    {t:'4 · Insulators and flanges', f:'d = min(rod, insulator, flange, box, cable)', d:'More cylinders and a box, joined by taking whichever is nearest.'},
+    {t:'5 · Light and shadow', f:'light = max(0, N · L) × shadow', d:'Brightness is how squarely a surface faces the sun. Shadows send a second ray towards it.'},
+    {t:'6 · The sky', f:'sky = ramp(y) + glow(cos θ) + fbm(noise)', d:'A colour ramp, a glow around the sun, and layered noise for the clouds.'},
+    {t:'7 · Earth, colour and air', f:'colour = mix(dirt, spinifex, noise(p))', d:'Noise paints the red earth and spinifex, and haze thickens with distance.'},
+    {t:'8 · Life', f:'uv += noise(uv, time)', d:'A walker, rippling heat and one fly. Every frame is worked out again from scratch, about 60 times a second.'},
+    {t:'19 KB of maths', f:'no images · no 3D models', d:'Everything you just watched is a few hundred lines of formulas, calculated live for every pixel. The whole page, controls included, is 40 KB.'}
+  ];
+  const stageName = v => v >= 8 ? 'Finished' : STAGES[Math.min(8, Math.floor(v)+1)].t.replace(/^\d · /, '');
+  // ---- controls panel ----
+  const DEF = {ph:10, ra:5.34, sp:3.1, np:70, sb:0, se:0, co:0, ch:3.2, cw:0, slice:2.8, bstage:8};
+  const fmt = {
+    ph: v => (v*0.54).toFixed(1)+' m', ra: v => (v*0.54).toFixed(1)+' m', sp: v => (v*0.54).toFixed(1)+' m',
+    np: v => String(v), sb: v => (v>0?'+':'')+v+'°', se: v => (v>0?'+':'')+v+'°',
+    co: v => (v>0?'+':'')+v+'°', ch: v => (v*0.54).toFixed(1)+' m', cw: v => (v*0.54).toFixed(0)+' m',
+    slice: v => (v*0.54).toFixed(1)+' m', bstage: v => stageName(v)
+  };
+  const val = id => +$(id).value;
+  const showVal = id => $(id+'O').textContent = fmt[id](val(id));
+  Object.keys(DEF).forEach(id => { $(id).addEventListener('input', () => showVal(id)); showVal(id); });
+
+  const panel = $('panel'), panelBtn = $('panelBtn');
+  panelBtn.onclick = () => { const open = panel.classList.toggle('hide') === false; panelBtn.setAttribute('aria-expanded', open); };
+
+  const NOTES = ['The finished picture.',
+    'Bright pixels needed more steps to find a surface. Rays that skim past poles work hardest.',
+    'Each surface coloured by the direction it faces: red is sideways, green is up, blue is towards the horizon.',
+    'A flat cut through the world, coloured by distance to the nearest surface. Blue is inside, white is the surface.'];
+  let view = 0;
+  document.querySelectorAll('#views button').forEach(b => b.onclick = () => {
+    view = +b.dataset.v;
+    document.querySelectorAll('#views button').forEach(x => x.setAttribute('aria-pressed', x === b));
+    $('viewNote').textContent = NOTES[view];
+    $('sliceRow').hidden = view !== 3;
+  });
+
+  $('resetAll').onclick = () => {
+    Object.keys(DEF).forEach(id => { $(id).value = DEF[id]; showVal(id); });
+    endBuild();
+  };
+
+  // ---- build mode ----
+  const cap = $('cap');
+  const showCap = i => {
+    const s = STAGES[i];
+    $('capT').textContent = s.t; $('capF').textContent = s.f; $('capD').textContent = s.d;
+    $('capN').textContent = i > 0 && i < 9 ? 'Stage ' + i + ' of 8' : '';
+    cap.classList.remove('hide');
+  };
+  // the build walks a stage value from 0 to 8; each move between stages glides
+  let build = null, curB = 8, lastCap = -1;
+  const HOLD = 4.2, MOVE = 1.8, START = 2.5, END = 5;
+  const capAuto = $('capAuto');
+  const buildUI = () => {
+    if(!build) return;
+    $('capPrev').disabled = build.target === 0;
+    $('capNext').textContent = build.target >= 9 ? 'Finish' : 'Next';
+    capAuto.innerHTML = build.auto ? PAUSE : PLAY;
+    capAuto.setAttribute('aria-label', build.auto ? 'Pause the build' : 'Play the build');
+  };
+  const goStage = (i, auto) => {
+    i = Math.max(0, Math.min(9, i));
+    build.from = curB; build.target = i; build.t0 = performance.now(); build.arrived = null;
+    build.dur = 1000*MOVE*Math.min(2, Math.max(0.6, Math.abs(Math.min(i,8)-curB)));
+    if(auto !== undefined) build.auto = auto;
+    buildUI();
+  };
+  const startBuild = () => {
+    mix = 0; mode = 'manual'; showPlay(false);
+    curB = 0; build = {auto:true};
+    goStage(0); build.dur = 1;
+    $('buildBtn').setAttribute('aria-pressed', 'true'); $('buildBtn').textContent = 'Stop';
+  };
+  const endBuild = () => {
+    build = null; curB = 8; lastCap = -1; cap.classList.add('hide');
+    $('bstage').value = 8; showVal('bstage');
+    $('buildBtn').setAttribute('aria-pressed', 'false'); $('buildBtn').textContent = 'Build it';
+  };
+  $('buildBtn').onclick = () => build ? endBuild() : startBuild();
+  $('capSkip').onclick = endBuild;
+  $('capPrev').onclick = () => build && goStage(build.target-1, false);
+  $('capNext').onclick = () => { if(!build) return; if(build.target >= 9) endBuild(); else goStage(build.target+1, false); };
+  capAuto.onclick = () => { if(!build) return; build.auto = !build.auto; if(build.auto && build.arrived === null) build.arrived = performance.now(); buildUI(); };
+  addEventListener('keydown', e => {
+    if(!build || e.target.tagName === 'INPUT') return;
+    if(e.key === 'ArrowRight') $('capNext').click();
+    if(e.key === 'ArrowLeft') $('capPrev').click();
+  });
+  const stepBuild = now => {
+    const k = Math.min(1, (now-build.t0)/build.dur);
+    curB = build.from + (Math.min(build.target,8)-build.from)*ease(k);
+    if(k >= 1 && build.arrived === null) build.arrived = now;
+    if(build.target !== lastCap){ showCap(build.target); lastCap = build.target; }
+    if(build.auto && build.arrived !== null){
+      const hold = build.target === 0 ? START : build.target === 9 ? END : HOLD;
+      if(now-build.arrived > hold*1000){ if(build.target >= 9){ endBuild(); return; } goStage(build.target+1); }
+    }
+  };
+  $('bstage').addEventListener('input', () => {
+    if(build){ build = null; $('buildBtn').setAttribute('aria-pressed','false'); $('buildBtn').textContent = 'Build it'; }
+    curB = val('bstage');
+    const v = val('bstage');
+    if(v < 8){ const i = Math.min(8, Math.floor(v)+1); if(i !== lastCap){ showCap(i); lastCap = i; } }
+    else { cap.classList.add('hide'); lastCap = -1; }
+  });
+
+  // ---- tap the scene to hide the interface ----
+  const chrome = [$('ui'), $('top'), $('tr'), panel, cap];
+  cv.addEventListener('click', () => {
+    const hidden = $('ui').classList.toggle('hide');
+    [$('top'), $('tr')].forEach(e => e.classList.toggle('hide', hidden));
+    if(hidden){ panel.classList.add('hide'); panelBtn.setAttribute('aria-expanded','false'); }
+  });
+
+  if(matchMedia('(prefers-reduced-motion: reduce)').matches) mode = 'manual';
+  if(location.hash === '#wallpaper') chrome.forEach(e => e.classList.add('hide'));
+  showPlay(mode === 'auto');
+
+  // ---- render loop ----
+  const t0 = performance.now(); let last = t0, statT = 0;
+  const frame = now => {
+    const dt = Math.min(100, now-last); last = now; adapt(dt, now);
+    if(mode === 'auto'){ autoT += dt/1000; mix = autoMix(autoT); }
+    else if(mode === 'tween'){ const k = Math.min(1, (now-tw.t0)/tw.d); mix = tw.a+(tw.b-tw.a)*ease(k); if(k >= 1) mode = 'manual'; }
+    if(!dragging) sl.value = mix;
+    sl.setAttribute('aria-valuetext', Math.round((1-mix)*100) + '% outback, ' + Math.round(mix*100) + '% arctic');
+
+    if(build){ stepBuild(now); if(build){ $('bstage').value = curB; showVal('bstage'); } }
+    const B = build ? curB : val('bstage');
+
+    const W = cv.width, H = cv.height, asp = W/H;
+    const Zm = 1.6*Math.min(1, Math.max(0.5, asp/1.78));
+    const vpx = asp >= 1 ? 0.23*asp : 0.14, hy = asp >= 1 ? 0.385 : 0.5;
+    const yaw0 = Math.atan(vpx/Zm), pitch0 = Math.atan(hy/Zm);
+    // camera: orbit around a point down the rows, raise, and walk forward
+    const th = val('co')*Math.PI/180, ch = val('ch'), cw = val('cw');
+    const pz = 20+cw, dz = -29.6;
+    const cx = dz*Math.sin(th), cz = pz + dz*Math.cos(th);
+    const pitch = pitch0 - Math.atan((ch-3.2)/29.6);
+
+    gl.viewport(0, 0, W, H);
+    gl.uniform2f(u.R, W, H); gl.uniform1f(u.T, (now-t0)/1000); gl.uniform1f(u.M, mix);
+    gl.uniform1f(u.Z, Zm); gl.uniform2f(u.YP, yaw0-th, pitch);
+    gl.uniform3f(u.CO, cx, ch, cz);
+    gl.uniform4f(u.G, val('ph'), val('ra')/2, val('sp'), val('np'));
+    gl.uniform2f(u.LA, val('sb')*Math.PI/180, val('se')*Math.PI/180);
+    gl.uniform1f(u.B, B); gl.uniform1f(u.V, view); gl.uniform1f(u.SH, val('slice'));
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+    if(now-statT > 500){
+      statT = now;
+      $('stats').textContent = Math.round(fps) + ' frames a second · ' + W + ' × ' + H + ' pixels, each one calculated, roughly '
+        + Math.round(W*H*fps*120/1e6) + ' million distance checks a second';
+    }
+    window.__frames = (window.__frames || 0) + 1;
+    requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+}
+}
+</script>
+</body>
+</html>
