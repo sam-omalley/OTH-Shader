@@ -4,6 +4,8 @@ A live, fully procedural scene of twin rows of radar receiver poles running to t
 
 Open `index.html` in any browser with WebGL. Press **Build it** to watch the scene put together one formula at a time.
 
+[Live Demo](https://sam-omalley.github.io/OTH-Shader/)
+
 ## How it's built
 
 ### Raymarching signed distance fields
