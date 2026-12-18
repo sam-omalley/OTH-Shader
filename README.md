@@ -1,4 +1,4 @@
-# Over the Horizon
+# Over the Horizon Shader
 
 A live, fully procedural scene of twin rows of radar receiver poles running to the horizon. It shifts from a red-earth outback sunset to a snowy arctic night with aurora and moon. There are no images, textures or 3D models. Every pixel is worked out from formulas, every frame, in one WebGL fragment shader in [index.html](index.html).
 
